@@ -21,6 +21,7 @@
   },
   "homepage": "https://github.com/andy039/Strategy#readme",
   "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
     "@napi-rs/canvas": "^0.1.65",
     "d3-contour": "^4.0.2",
     "d3-delaunay": "^6.0.4",
@@ -32,5 +33,9 @@
     "vite": "^5.4.11",
     "vitest": "^2.1.8"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  }
 }

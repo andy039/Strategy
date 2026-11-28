@@ -1,0 +1,48 @@
+name: APK Android
+
+on:
+  push:
+    branches: [claude/adoring-dijkstra-44xi86, main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Installa le dipendenze
+        run: npm ci
+      - name: Build del gioco
+        run: npm run build
+      - name: Sincronizza il progetto Android
+        run: npx cap sync android
+      - name: Compila l'APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Rinomina l'APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Ecumene.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ecumene-apk
+          path: Ecumene.apk
+      - name: Pubblica la Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Ecumene APK (build ${{ github.run_number }})
+          body: APK Android di Ecumene. Scaricalo sul telefono e installalo (consenti l'installazione da fonti sconosciute).
+          prerelease: true
+          files: Ecumene.apk
