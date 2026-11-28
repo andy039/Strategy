@@ -1,0 +1,28 @@
+{
+  "name": "strategy",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andy039/Strategy.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/andy039/Strategy/issues"
+  },
+  "homepage": "https://github.com/andy039/Strategy#readme",
+  "devDependencies": {
+    "@napi-rs/canvas": "^0.1.65",
+    "d3-contour": "^4.0.2",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  },
+  "type": "module"
+}

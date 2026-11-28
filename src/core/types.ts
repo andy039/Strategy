@@ -1,0 +1,160 @@
+import type { Edificio, ShipType, Tattica, Terreno, UnitType } from './defs';
+import type { Governo } from '../data/world264';
+
+export type Units = Partial<Record<UnitType, number>>; // uomini per tipo
+export type Ships = Partial<Record<ShipType, number>>;
+
+export interface Persona {
+  nome: string;
+  eta: number; // anni
+  tratti: string[];
+  amm: number; dip: number; mil: number; // 0..6
+}
+
+export interface Generale {
+  id: number;
+  nome: string;
+  abilita: number; // 1..6
+  tratto?: 'aggiratore' | 'assediatore' | 'veloce' | 'carismatico' | 'cauto';
+  eta: number;
+}
+
+export interface Province {
+  id: string;
+  nome: string;
+  citta: string;
+  owner: string;
+  controller: string;
+  cultura: string;
+  pop: number; // migliaia
+  popMax: number;
+  malcontento: number; // 0..100
+  edifici: Partial<Record<Edificio, number>>;
+  cantiere?: { e: Edificio; giorni: number };
+  addestramento?: { owner: string; units: Units; giorni: number }[];
+  cantiereNavale?: { owner: string; ships: Ships; giorni: number }[];
+  terreno: Terreno;
+  costiera: boolean;
+  capitale: boolean;
+  guarnigione: number; // uomini
+  assedio?: Assedio;
+  rivendicazioni: string[]; // nazioni che la reclamano
+  occupataDa?: number; // giorno di inizio occupazione
+}
+
+export interface Assedio {
+  assediante: string;
+  progresso: number; // 0..100
+  giorni: number;
+}
+
+export interface Army {
+  id: number;
+  owner: string;
+  nome: string;
+  kind: 'terra' | 'mare';
+  loc: string; // id provincia o mare
+  units: Units;
+  organico: Units; // effettivi a pieno organico (rinforzi)
+  ships: Ships;
+  morale: number; // 0..1
+  generale: Generale | null;
+  path: string[]; // prossimi nodi
+  progress: number; // giorni percorsi sull'arco corrente
+  edgeDays: number; // durata dell'arco corrente
+  tattica: Tattica | 'auto';
+  battaglia?: number;
+  ritirata: number; // giorni rimanenti di ritirata (non ingaggiabile)
+  assalto?: boolean;
+  ribelli?: string; // provincia d'origine della rivolta
+}
+
+export interface BattleSide {
+  nazione: string; // leader del lato
+  armate: number[];
+  tattica: Tattica;
+  iniziale: number;
+  perdite: number;
+  moraleIniz: number;
+}
+
+export interface Battle {
+  id: number;
+  loc: string;
+  navale: boolean;
+  giorno: number;
+  inizio: number;
+  a: BattleSide; // attaccante
+  d: BattleSide; // difensore
+  fiume?: string;
+  log: string[];
+  fase: string;
+  ultimo?: { a: number; d: number; moraleA: number; moraleD: number };
+}
+
+export interface War {
+  id: number;
+  nome: string;
+  att: string[];
+  dif: string[];
+  inizio: number;
+  punteggioBattaglie: number; // positivo = attaccanti
+}
+
+export interface Nation {
+  id: string;
+  nome: string;
+  colore: string;
+  governo: Governo;
+  cultura: string;
+  capitale: string;
+  dinastia: string;
+  sovrano: Persona;
+  erede: Persona | null;
+  regnanti: Record<string, number>; // contatore dei nomi regali
+  oro: number;
+  sapere: number;
+  stabilita: number;
+  manodopera: number;
+  stanchezza: number;
+  tasse: 0 | 1 | 2;
+  tech: string[];
+  ricerca: string | null;
+  opinione: Record<string, number>;
+  alleati: string[];
+  signore: string | null;
+  tregue: Record<string, number>; // giorno di scadenza
+  generali: Generale[];
+  prestigio: number;
+  viva: boolean;
+  elefanti: boolean;
+  elezione?: number; // giorno della prossima elezione (repubbliche)
+  ultimaDichiarazione?: number;
+  ribelle?: boolean;
+  bilancio?: { entrate: number; uscite: number; sapere: number; manodoperaMax: number };
+}
+
+export interface GameEvent {
+  id: number;
+  tipo: 'pace' | 'alleanza' | 'elezione' | 'info' | 'vassallo';
+  titolo: string;
+  testo: string;
+  scelte: { testo: string; azione: string; dati?: unknown }[];
+  per: string; // nazione destinataria
+}
+
+export interface LogEntry { giorno: number; testo: string; tipo: 'guerra' | 'battaglia' | 'diplomazia' | 'dinastia' | 'economia' | 'rivolta' | 'info'; luogo?: string; nazioni?: string[] }
+
+export interface GameState {
+  giorno: number;
+  seed: number;
+  giocatore: string;
+  province: Record<string, Province>;
+  nazioni: Record<string, Nation>;
+  armate: Army[];
+  battaglie: Battle[];
+  guerre: War[];
+  eventi: GameEvent[];
+  log: LogEntry[];
+  nextId: number;
+}

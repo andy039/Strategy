@@ -1,0 +1,184 @@
+import './style.css';
+import { tick } from './core/sim';
+import { createState } from './core/state';
+import type { GameState } from './core/types';
+import { MapView } from './render/mapview';
+import { App, type Game } from './ui/app';
+
+const SAVE_KEY = 'ecumene-salvataggio-v1';
+// giorni simulati al secondo per ciascuna velocità
+const DPS = [0, 1.5, 4, 9, 18, 36];
+
+const game: Game = {
+  state: createState('roma'),
+  speed: 0,
+  started: false,
+  start(nid: string) {
+    this.state = createState(nid);
+    this.started = true;
+    this.speed = 1;
+    app.afterStart();
+  },
+  save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); } catch { /* memoria non disponibile */ }
+  },
+  load() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      this.state = JSON.parse(raw) as GameState;
+      this.started = true;
+      this.speed = 0;
+      return true;
+    } catch { return false; }
+  },
+  hasSave() {
+    try { return !!localStorage.getItem(SAVE_KEY); } catch { return false; }
+  },
+  setSpeed(n: number) {
+    this.speed = n;
+    app.renderTop();
+  },
+};
+
+const canvas = document.getElementById('map') as HTMLCanvasElement;
+const view = new MapView(canvas, () => game.state);
+const app = new App(game, view);
+app.showStart();
+// accesso per il debug dalla console del browser
+(window as unknown as Record<string, unknown>).ecumene = { game, app, view };
+
+// ——— ciclo principale ———
+let acc = 0, last = performance.now(), uiT = 0, lastYear = 0;
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (game.started && game.speed > 0 && !app.modalEl) {
+    acc += dt * DPS[game.speed];
+    let n = 0;
+    while (acc >= 1 && n < 8) {
+      tick(game.state);
+      acc -= 1; n++;
+      if (game.speed === 0) { acc = 0; break; }
+    }
+    if (acc > 2) acc = 0;
+    const y = Math.floor(game.state.giorno / 360);
+    if (y !== lastYear) { lastYear = y; game.save(); }
+  }
+  view.frac = game.speed > 0 ? acc : 0;
+  view.draw(dt);
+  uiT += dt;
+  if (uiT > 0.2) { uiT = 0; app.update(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.addEventListener('resize', () => { view.resize(); view.clamp(); });
+
+// ——— input: mouse, tocco, rotella ———
+const pointers = new Map<number, { x: number; y: number }>();
+let drag: { x: number; y: number; cx: number; cy: number; moved: boolean; button: number } | null = null;
+let pinch: { d: number; scale: number } | null = null;
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), scale: view.cam.scale };
+    drag = null;
+    return;
+  }
+  drag = { x: e.clientX, y: e.clientY, cx: view.cam.x, cy: view.cam.y, moved: false, button: e.button };
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    view.zoomAt(mx, my, (pinch.scale * (d / pinch.d)) / view.cam.scale);
+    return;
+  }
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
+    if (drag.moved && drag.button === 0) {
+      view.cam.x = drag.cx - dx / view.cam.scale;
+      view.cam.y = drag.cy - dy / view.cam.scale;
+      view.clamp();
+    }
+    return;
+  }
+  if (e.pointerType === 'mouse') {
+    const p = view.provinceAt(e.clientX, e.clientY);
+    view.hoverProv = p;
+    app.showTip(e.clientX, e.clientY, p ?? view.seaAt(e.clientX, e.clientY));
+  }
+});
+const endPointer = (e: PointerEvent) => {
+  pointers.delete(e.pointerId);
+  if (pinch) { if (pointers.size < 2) pinch = null; drag = null; return; }
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.moved) return;
+  handleClick(e.clientX, e.clientY, d.button === 2);
+};
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); drag = null; pinch = null; });
+canvas.addEventListener('pointerleave', () => { view.hoverProv = null; app.showTip(0, 0, null); });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0016));
+  view.zoomAt(e.clientX, e.clientY, f);
+}, { passive: false });
+
+function handleClick(x: number, y: number, right: boolean) {
+  const s = game.state;
+  if (!game.started) {
+    const p = view.provinceAt(x, y);
+    if (p) { const owner = s.province[p].owner; (app as unknown as { startPick: string }).startPick = owner; app.previewNation(owner); app.showStart();
+// accesso per il debug dalla console del browser
+(window as unknown as Record<string, unknown>).ecumene = { game, app, view }; }
+    return;
+  }
+  const node = view.provinceAt(x, y) ?? view.seaAt(x, y);
+  // ordine di movimento
+  if (app.targeting !== null) {
+    app.orderTo(app.targeting, node);
+    app.setTargeting(null);
+    return;
+  }
+  if (right) {
+    const sel = s.armate.find((a) => a.id === view.selArmy);
+    if (sel && sel.owner === s.giocatore) app.orderTo(sel.id, node);
+    return;
+  }
+  const bat = view.battleAt(x, y);
+  if (bat !== null) { app.open({ k: 'battle', id: bat }); return; }
+  const army = view.armyAt(x, y);
+  if (army !== null) { app.open({ k: 'army', id: army }); return; }
+  if (node && s.province[node]) app.open({ k: 'prov', id: node });
+  else if (node) app.open({ k: 'sea', id: node });
+  else app.closePanel();
+}
+
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
+  if (!game.started) return;
+  if (e.code === 'Space') { e.preventDefault(); game.setSpeed(game.speed === 0 ? 1 : 0); }
+  else if (/^Digit[1-5]$/.test(e.code)) game.setSpeed(Number(e.code.slice(5)));
+  else if (e.code === 'Escape') { if (app.targeting !== null) app.setTargeting(null); else app.closePanel(); }
+  else if (e.key === '+' || e.key === '=') view.zoomAt(view.w / 2, view.h / 2, 1.25);
+  else if (e.key === '-') view.zoomAt(view.w / 2, view.h / 2, 0.8);
+  else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    const step = 120 / view.cam.scale;
+    if (e.code === 'KeyW' || e.code === 'ArrowUp') view.cam.y -= step;
+    if (e.code === 'KeyS' || e.code === 'ArrowDown') view.cam.y += step;
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') view.cam.x -= step;
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') view.cam.x += step;
+    view.clamp();
+  }
+});
