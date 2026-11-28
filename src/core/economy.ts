@@ -36,7 +36,7 @@ export function provinceGoods(s: GameState, p: Province): Partial<Record<Bene, n
   const base = p.pop * 0.02 * k;
   out[p.bene] = base * (p.bene === 'grano' ? 2.2 * (1 + 0.25 * (p.edifici.granaio ?? 0)) : 1);
   // ogni provincia produce anche un po' di grano per sé
-  out.grano = (out.grano ?? 0) + p.pop * 0.012 * k * (1 + 0.15 * (p.edifici.fattorie ?? 0));
+  out.grano = (out.grano ?? 0) + p.pop * 0.016 * k * (1 + 0.15 * (p.edifici.fattorie ?? 0));
   if (p.edifici.fucine) out.ferro = (out.ferro ?? 0) * (1 + 0.5 * p.edifici.fucine) + 2 * p.edifici.fucine;
   return out;
 }
@@ -91,7 +91,7 @@ export function goodsFlow(s: GameState, n: Nation) {
   }
   let men = 0, horses = 0;
   for (const a of s.armate) if (a.owner === n.id && a.kind === 'terra') { men += totalMen(a.units); horses += (a.units.cavalleria ?? 0) + (a.units.catafratti ?? 0); }
-  cons.grano = pop * 0.03 + men * 0.0008;
+  cons.grano = pop * 0.022 + men * 0.0006;
   cons.bestiame = horses * 0.0004;
   cons.lusso = pop * 0.002;
   cons.legname = pop * 0.002;

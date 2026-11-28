@@ -25,6 +25,7 @@ describe('azioni del giocatore', () => {
 
   it('trova percorsi via terra e via mare e combatte', () => {
     const s = createState('roma', 3);
+    declareWar(s, 'roma', 'cartagine'); // all'inizio la guerra punica non è ancora scoppiata
     const a = s.armate.find((x) => x.owner === 'roma' && x.loc === 'lazio')!;
     const p = findPath(s, a, 'cartagine');
     expect(p).toBeTruthy();

@@ -1,5 +1,5 @@
 // Politica interna ed estera: stabilità, rivolte, dinastie, governi, consiglio, leggi, guerre, pace, vassalli.
-import { GOVERNI, LEGGI, RUOLI } from './content';
+import { GOVERNI, LEGGI, RUOLI, TECH } from './content';
 import { cultureOf } from './defs';
 import { landNeighbors, coastSeas, seaCoasts } from './map';
 import { log } from './log';
@@ -252,7 +252,7 @@ export function canReform(s: GameState, nid: string, gov: string): string | null
   if (n.riformaDa !== undefined && s.giorno - n.riformaDa < 360 * 15) return `Riforma possibile tra ${Math.ceil((360 * 15 - (s.giorno - n.riformaDa)) / 360)} anni`;
   if (n.stabilita < 40) return 'Serve stabilità almeno 40';
   if (warsOf(s, nid).length) return 'Non durante una guerra';
-  if (g.req?.tech && !n.tech.includes(g.req.tech)) return `Serve la tecnologia richiesta`;
+  if (g.req?.tech && !n.tech.includes(g.req.tech)) return `Serve la tecnologia ${TECH[g.req.tech]?.nome ?? g.req.tech}`;
   if (g.req?.province && provincesOf(s, nid).length < g.req.province) return `Servono almeno ${g.req.province} province`;
   const c = reformCost(s, nid);
   if (n.oro < c) return `Servono ${c} talenti`;

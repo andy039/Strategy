@@ -105,6 +105,11 @@ function dpClosed(r: Ring, eps: number): Ring {
   if (far === 0) return r;
   return [...dp(r.slice(0, far + 1), eps), ...dp([...r.slice(far), r[0]], eps).slice(1, -1)];
 }
+function chaikinClosed(r: Ring): Ring {
+  const o: Ring = [];
+  for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; o.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); }
+  return o;
+}
 const ringArea = (r: Ring) => { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
 const flat = (r: Ring, k = 10) => r.flatMap(([x, y]) => [Math.round(x * k) / k, Math.round(y * k) / k]);
 // codifica compatta: interi (×k) con differenze successive
@@ -629,7 +634,7 @@ async function main() {
   const LAND_T = [200, 500, 1000, 1800, 2800, 4000];
   const SEA_T = [150, 1000, 3000];
   const phys: any = { lods: [], peaks: [] };
-  const lodSpec = [{ f: 4, chunk: 2048, eps: 1.0, min: 8 }, { f: 1, chunk: 512, eps: 0.55, min: 5 }];
+  const lodSpec = [{ f: 4, chunk: 2048, eps: 0.8, min: 8 }, { f: 1, chunk: 512, eps: 0.4, min: 5 }];
   for (const L of lodSpec) {
     const gw = Math.ceil(W / L.f), gh = Math.ceil(H / L.f);
     const grid = L.f === 1 ? elev : (() => {
@@ -656,7 +661,7 @@ async function main() {
           const rings: number[][] = [];
           for (const pg of c.coordinates as number[][][][]) for (const r of pg) {
             if (Math.abs(ringArea(r)) < L.min) continue;
-            const rr = dpClosed(r.slice(0, -1), L.eps).map(([x, y]) => [(cx + x - 1) * L.f, (cy + y - 1) * L.f]);
+            const rr = dpClosed(chaikinClosed(chaikinClosed(r.slice(0, -1))), L.eps).map(([x, y]) => [(cx + x - 1) * L.f, (cy + y - 1) * L.f]);
             if (rr.length >= 3) rings.push(enc(flat(rr, 2), 2));
           }
           if (rings.length) bands.push([sign * c.value, rings]);
@@ -684,7 +689,7 @@ async function main() {
   }
   const layer = (feats: any[], eps: number, minA: number, filter: (p: any) => boolean = () => true) => {
     const out: number[][] = [];
-    for (const f of feats) { if (!filter(f.properties)) continue; for (const pg of clipLat(polysOf(f.geometry))) for (const r of pg) { const pr = r.map(proj); if (Math.abs(ringArea(pr)) < minA) continue; const s = dpClosed(pr.slice(0, -1), eps); if (s.length >= 3) out.push(flat(s)); } }
+    for (const f of feats) { if (!filter(f.properties)) continue; for (const pg of clipLat(polysOf(f.geometry))) for (const r of pg) { const pr = r.map(proj); if (Math.abs(ringArea(pr)) < minA) continue; const s = dpClosed(pr.slice(0, -1), eps); if (s.length >= 3) out.push(enc(flat(s), 10)); } }
     return out;
   };
   phys.land = layer([...land.features, ...islands.features], 0.2, 0.08);
