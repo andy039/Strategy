@@ -233,6 +233,17 @@ export class App {
     else if (okMsg) this.flash(okMsg, true);
     this.refresh();
   }
+  // conferma dentro il gioco (le finestre del browser non sono sempre disponibili)
+  ask(titolo: string, testo: string, conferma: string, onYes: () => void) {
+    if (this.modalEl) return;
+    const close = () => { this.modalEl?.remove(); this.modalEl = null; };
+    this.modalEl = h('div', { class: 'modal-wrap', onclick: (e: Event) => { if (e.target === this.modalEl) close(); } },
+      h('div', { class: 'modal glass' }, h('h2', null, titolo), h('p', null, testo),
+        h('div', { class: 'btns' },
+          h('button', { class: 'btn danger', onclick: () => { close(); onYes(); } }, conferma),
+          h('button', { class: 'btn', onclick: close }, 'Annulla'))));
+    this.ui.append(this.modalEl);
+  }
   flash(text: string, ok: boolean) {
     this.msg = { text, ok, t: performance.now() };
     const t = h('div', { class: 'toast glass ' + (ok ? 'diplomazia' : 'guerra') }, h('div', null, text));
@@ -403,7 +414,7 @@ export class App {
         besieging ? h('button', { class: 'btn danger', onclick: () => this.act(() => { a.assalto = true; return null; }, 'Assalto alle mura ordinato!') }, 'Assalta le mura') : null,
         others.length ? h('button', { class: 'btn', onclick: () => this.act(() => { for (const o of others) mergeArmies(s, a, o); return null; }, 'Eserciti riuniti.') }, `Unisci (${others.length})`) : null,
         a.kind === 'terra' ? h('button', { class: 'btn', disabled: !!a.path.length || !!a.battaglia, onclick: () => this.act(() => { const b = splitArmy(s, a, newArmy); return b ? null : 'Impossibile dividere'; }, 'Esercito diviso in due.') }, 'Dividi') : null,
-        h('button', { class: 'btn danger', disabled: !!a.battaglia, onclick: () => { if (confirm(`Congedare ${a.nome}?`)) this.act(() => { disband(s, a); this.closePanel(); return null; }); } }, 'Congeda'))),
+        h('button', { class: 'btn danger', disabled: !!a.battaglia, onclick: () => this.ask(`Congedare ${a.nome}?`, 'Gli uomini tornano alle loro case: parte di loro rientra nella manodopera.', 'Congeda', () => this.act(() => { disband(s, a); this.closePanel(); return null; })) }, 'Congeda'))),
         h('div', { class: 'note', style: 'margin-top:8px' }, 'Suggerimento: con un esercito selezionato, clic destro sulla mappa per muoverlo.'));
     }
     return { head: this.head(a.nome, h('span', null, this.nlink(a.owner), a.kind === 'mare' ? ' · flotta' : ''), n?.colore), body };
@@ -544,7 +555,7 @@ export class App {
     box.append(h('div', { class: 'btns' },
       h('button', { class: 'btn danger', disabled: !!dwErr, title: dwErr ?? '', onclick: () => {
         const warn = ally ? ' Tradire un alleato costa molta stabilità.' : (me.tregue[n.id] ?? 0) > s.giorno ? ' Rompere una tregua costa stabilità e prestigio.' : '';
-        if (confirm(`Dichiarare guerra a ${n.nome}?${warn}`)) this.act(() => declareWar(s, me.id, n.id), 'La guerra è dichiarata.');
+        this.ask(`Dichiarare guerra a ${n.nome}?`, `I loro alleati potrebbero intervenire.${warn}`, 'Dichiara guerra', () => this.act(() => declareWar(s, me.id, n.id), 'La guerra è dichiarata.'));
       } }, 'Dichiara guerra'),
       ally ? h('button', { class: 'btn', onclick: () => this.act(() => { breakAlliance(s, me.id, n.id); n.opinione[me.id] = (n.opinione[me.id] ?? 0) - 30; return null; }, 'Alleanza sciolta.') }, 'Rompi alleanza')
         : h('button', { class: 'btn', disabled: !!n.signore || !!me.signore, onclick: () => this.act(() => proposeAlliance(s, me.id, n.id), `${n.nome} accetta l’alleanza!`) }, 'Proponi alleanza'),
