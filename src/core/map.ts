@@ -1,77 +1,86 @@
-// Accesso ai dati geografici generati (poligoni, adiacenze, distanze).
-import mapJson from '../data/generated/map.json';
-import { PROVINCES, SEAS } from '../data/world264';
+// Accesso ai dati geografici generati (proiezione di Miller): province, archi condivisi, mari, adiacenze.
+import worldJson from '../data/generated/world.json';
 import type { Terreno } from './defs';
 
 export interface MapProvince {
-  id: string; rings: number[][]; area: number; label: [number, number]; bbox: number[];
-  city: [number, number]; elev: number; slope: number; desert: number; high: number; seas: string[];
+  id: string; nome: string; citta: string; owner: string; cultura: string; pop: number; area: number;
+  lon: number; lat: number; clon: number; clat: number;
+  rings: number[][]; label: [number, number]; city: [number, number]; bbox: number[];
+  elev: number; slope: number; desert: number; high: number; seas: string[];
 }
-export interface MapSea { id: string; rings: number[][]; area: number; label: [number, number]; bbox: number[] }
+export interface MapSea { id: string; nome: string; rings: number[][]; label: [number, number]; bbox: number[]; lon: number; lat: number }
 export interface MapData {
-  width: number; height: number; origin: [number, number]; zoom: number;
-  tiles: { x: number; y: number; w: number; h: number; f: string }[];
-  provinces: MapProvince[]; seas: MapSea[];
+  width: number; height: number; proj: { latN: number; latS: number };
+  provinces: MapProvince[]; arcs: number[][]; arcPairs: number[][]; seas: MapSea[];
   adj: Record<string, { to: string; fiume?: string; stretto?: boolean }[]>;
   seaAdj: Record<string, string[]>;
-  borders: { a: string; b: string; p: number[] }[];
-  rivers: { n: string; r: number; p: number[] }[];
+  enc: { arcs: number; seas: number };
 }
 
-export const MAP = mapJson as unknown as MapData;
+export const MAP = worldJson as unknown as MapData;
+
+// decodifica delle coordinate (interi con differenze successive)
+function decode(a: number[], k: number) {
+  const o = new Float32Array(a.length);
+  let x = 0, y = 0;
+  for (let i = 0; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; o[i] = x / k; o[i + 1] = y / k; }
+  return o;
+}
+export const ARCS: Float32Array[] = MAP.arcs.map((a) => decode(a, MAP.enc.arcs));
+export const SEA_RINGS: Float32Array[][] = MAP.seas.map((s) => s.rings.map((r) => decode(r, MAP.enc.seas)));
+export { decode };
+
 export const MP: Record<string, MapProvince> = Object.fromEntries(MAP.provinces.map((p) => [p.id, p]));
 export const MS: Record<string, MapSea> = Object.fromEntries(MAP.seas.map((s) => [s.id, s]));
-export const SEA_NAME: Record<string, string> = Object.fromEntries(SEAS.map((s) => [s[0], s[1]]));
-export const PROV_SEED = Object.fromEntries(PROVINCES.map((p) => [p[0], p]));
+export const PROV_INDEX: Record<string, number> = Object.fromEntries(MAP.provinces.map((p, i) => [p.id, i]));
+export const SEA_NAME: Record<string, string> = Object.fromEntries(MAP.seas.map((s) => [s.id, s.nome]));
 export const isSea = (id: string) => id in MS;
 
-const WORLD = 256 * 2 ** MAP.zoom;
-export function latOfY(y: number) {
-  const gy = y + MAP.origin[1];
-  return (Math.atan(Math.sinh(Math.PI * (1 - (2 * gy) / WORLD))) * 180) / Math.PI;
-}
-export function kmPerPx(y: number) {
-  return (40075.0167 / WORLD) * Math.cos((latOfY(y) * Math.PI) / 180);
-}
-
-export function nodePos(id: string): [number, number] {
+export function nodeLonLat(id: string): [number, number] {
   const p = MP[id];
-  if (p) return p.city;
+  if (p) return [p.clon, p.clat];
   const s = MS[id];
-  return s ? s.label : [0, 0];
+  return s ? [s.lon, s.lat] : [0, 0];
+}
+export function haversine(lon1: number, lat1: number, lon2: number, lat2: number) {
+  const r = Math.PI / 180, dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
 export function distanceKm(a: string, b: string) {
-  const [x1, y1] = nodePos(a), [x2, y2] = nodePos(b);
-  return Math.hypot(x2 - x1, y2 - y1) * kmPerPx((y1 + y2) / 2);
+  const [x1, y1] = nodeLonLat(a), [x2, y2] = nodeLonLat(b);
+  return haversine(x1, y1, x2, y2);
+}
+
+// proiezione di Miller (uguale alla pipeline)
+const R = MAP.width / (2 * Math.PI);
+const millerY = (lat: number) => 1.25 * Math.log(Math.tan(Math.PI / 4 + 0.4 * (lat * Math.PI) / 180));
+const YN = millerY(MAP.proj.latN);
+export const lonX = (lon: number) => ((lon + 180) / 360) * MAP.width;
+export const latY = (lat: number) => (YN - millerY(lat)) * R;
+export const latOfY = (y: number) => ((Math.atan(Math.exp((YN - y / R) / 1.25)) - Math.PI / 4) / 0.4) * 180 / Math.PI;
+export function kmPerUnit(y: number) {
+  return (40075.0167 / MAP.width) * Math.cos((latOfY(y) * Math.PI) / 180);
 }
 
 export function terrainOf(id: string): Terreno {
   const p = MP[id];
   if (!p) return 'pianura';
-  const lat = latOfY(p.city[1]);
-  if (p.desert > 0.5) return 'deserto';
-  if (p.high > 0.3 || p.elev > 1100 || p.slope > 0.075) return 'montagna';
-  if (p.elev > 420 || p.slope > 0.04) return lat > 45.5 && p.elev < 700 ? 'foresta' : 'colline';
-  if (lat > 46 || (lat > 44.3 && p.elev > 150)) return 'foresta';
-  if (['venetia', 'delta', 'mesene', 'caldea'].includes(id)) return 'palude';
+  const lat = Math.abs(p.lat);
+  if (p.desert > 0.45) return 'deserto';
+  if (p.high > 0.3 || p.elev > 1300 || p.slope > 0.06) return 'montagna';
+  if (lat < 12 && p.elev < 900 && !(p.lon > 30 && p.lon < 52)) return 'giungla';
+  if (p.lat > 60 || p.lat < -50) return 'tundra';
+  if (p.elev > 450 || p.slope > 0.03) return p.lat > 45.5 && p.elev < 800 ? 'foresta' : 'colline';
+  if (p.lat > 47 || (p.lat > 44.3 && p.elev > 150)) return 'foresta';
+  if (['venetia', 'delta', 'mesene', 'caldea', 'vanga'].includes(id)) return 'palude';
   return 'pianura';
 }
 
-// Grafo: vicini terrestri di ogni provincia
-export function landNeighbors(id: string) {
-  return MAP.adj[id] ?? [];
-}
-export function coastSeas(id: string) {
-  return MP[id]?.seas ?? [];
-}
+export function landNeighbors(id: string) { return MAP.adj[id] ?? []; }
+export function coastSeas(id: string) { return MP[id]?.seas ?? []; }
 const SEA_COAST: Record<string, string[]> = {};
 for (const p of MAP.provinces) for (const s of p.seas) (SEA_COAST[s] ??= []).push(p.id);
-export function seaCoasts(seaId: string) {
-  return SEA_COAST[seaId] ?? [];
-}
-export function seaNeighbors(seaId: string) {
-  return MAP.seaAdj[seaId] ?? [];
-}
-export function areNeighbors(a: string, b: string) {
-  return landNeighbors(a).some((n) => n.to === b);
-}
+export function seaCoasts(seaId: string) { return SEA_COAST[seaId] ?? []; }
+export function seaNeighbors(seaId: string) { return MAP.seaAdj[seaId] ?? []; }
+export function areNeighbors(a: string, b: string) { return landNeighbors(a).some((n) => n.to === b); }

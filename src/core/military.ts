@@ -2,6 +2,7 @@
 import { CULTURES, cultureOf, SHIPS, TATTICHE, TACTIC_MATRIX, TERRAIN, UNITS, UNIT_GENERIC, type ShipType, type Tattica, type Terreno, type UnitType } from './defs';
 import { coastSeas, distanceKm, isSea, landNeighbors, MP, MS, SEA_NAME, seaCoasts, seaNeighbors } from './map';
 import { log } from './log';
+import { mu, mv, unlockedTactics } from './mods';
 import { atWar, fortLevel } from './state';
 import type { Army, Battle, BattleSide, GameState, Nation, Province, Units } from './types';
 import { addUnits, armySpeed, clamp, fmtMen, pick, rand, totalMen, totalShips } from './util';
@@ -21,6 +22,7 @@ export function canEnter(s: GameState, nation: string, id: string) {
   if (!p) return false;
   if (s.nazioni[nation]?.ribelle) return true;
   if (p.owner === nation || p.controller === nation) return true;
+  if (s.nazioni[p.owner]?.libera) return true;
   if (sameSide(s, nation, p.owner) || sameSide(s, nation, p.controller)) return true;
   return atWar(s, nation, p.owner) || atWar(s, nation, p.controller);
 }
@@ -43,7 +45,7 @@ export function edgeDays(s: GameState, a: Army, from: string, to: string): numbe
   if (fs && !ts) return 2 + distanceKm(from, to) / 60;
   const n = s.nazioni[a.owner];
   let v = armySpeed(a) * TERRAIN[s.province[to].terreno].movimento;
-  if (n?.tech.includes('strade') && isFriendlyTerritory(s, a.owner, to)) v *= 1.2;
+  v *= 1 + mv(n, 'movimento') * (isFriendlyTerritory(s, a.owner, to) ? 1 : 0.5);
   if (a.generale?.tratto === 'veloce') v *= 1.15;
   const e = landNeighbors(from).find((x) => x.to === to);
   let d = distanceKm(from, to) / v;
@@ -64,11 +66,11 @@ export function findPath(s: GameState, a: Army, target: string): string[] | null
   if (a.kind === 'mare' && !isSea(target)) return null;
   const dist = new Map<string, number>([[start, 0]]);
   const prev = new Map<string, string>();
-  const open: [number, string][] = [[0, start]];
+  const open = new MinHeap<string>();
+  open.push(0, start);
   const seen = new Set<string>();
-  while (open.length) {
-    open.sort((x, y) => x[0] - y[0]);
-    const [d, u] = open.shift()!;
+  while (open.size) {
+    const [d, u] = open.pop()!;
     if (seen.has(u)) continue;
     seen.add(u);
     if (u === target) break;
@@ -77,7 +79,7 @@ export function findPath(s: GameState, a: Army, target: string): string[] | null
       let w = edgeDays(s, a, u, v);
       if (a.kind === 'terra' && isSea(v)) w *= 1.25;
       const nd = d + w;
-      if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); open.push([nd, v]); }
+      if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); open.push(nd, v); }
     }
   }
   if (!prev.has(target)) return null;
@@ -114,15 +116,11 @@ export function eff(n: Nation | undefined, t: UnitType, terreno: Terreno): Eff {
     aggiramento: m.aggiramento ?? base.aggiramento, inseguimento: m.inseguimento ?? base.inseguimento,
   };
   let tm = TERRAIN[terreno].mod[t] ?? 1;
-  const tech = n?.tech ?? [];
-  if (t === 'pesante' && tech.includes('manipolo') && tm < 1) tm = 1 - (1 - tm) / 2;
-  e.urto *= tm;
-  if ((t === 'pesante' || t === 'leggera')) {
-    if (tech.includes('manipolo')) e.morale *= 1.1;
-    if (tech.includes('acciaio')) { e.urto *= 1.12; e.difesa *= 1.12; }
-  }
-  if ((t === 'cavalleria' || t === 'catafratti') && tech.includes('cavalleria_pesante')) e.urto *= 1.1;
-  if (tech.includes('leva')) e.morale *= 1.1;
+  if (t === 'pesante' && n?.tech.includes('manipolo') && tm < 1) tm = 1 - (1 - tm) / 2;
+  e.urto *= tm * (1 + mu(n, 'urto', t));
+  e.difesa *= 1 + mu(n, 'difesa', t);
+  e.tiro = e.tiro * (1 + mu(n, 'tiro', t)) + (t === 'cavalleria' ? mu(n, 'tiro', t) * 0.5 : 0);
+  e.morale *= 1 + mv(n, 'morale');
   return e;
 }
 export function unitName(n: Nation | undefined, t: UnitType) {
@@ -142,7 +140,7 @@ function navalStrength(s: GameState, a: Army) {
   const n = s.nazioni[a.owner];
   let p = 0;
   for (const [t, m] of Object.entries(a.ships)) p += (m ?? 0) * SHIPS[t as ShipType].forza;
-  if (n?.tech.includes('corvo')) p *= 1.35;
+  p *= 1 + mv(n, 'navale');
   return p * (0.5 + 0.5 * a.morale) * (1 + 0.05 * (a.generale?.abilita ?? 0));
 }
 
@@ -256,7 +254,7 @@ function bestGeneral(arms: Army[]) {
 function chooseTactic(s: GameState, b: Battle, side: 'a' | 'd'): Tattica {
   const mine = sideArmies(s, b[side]), theirs = sideArmies(s, b[side === 'a' ? 'd' : 'a']);
   const forced = mine.find((a) => a.tattica !== 'auto')?.tattica;
-  if (forced && forced !== 'auto') return forced;
+  if (forced && forced !== 'auto' && unlockedTactics(s.nazioni[mine[0]?.owner]).includes(forced)) return forced;
   const u = sideUnits(mine), e = sideUnits(theirs);
   const cav = (u.cavalleria ?? 0) + (u.catafratti ?? 0), ecav = (e.cavalleria ?? 0) + (e.catafratti ?? 0);
   const men = totalMen(u), emen = totalMen(e);
@@ -271,10 +269,12 @@ function chooseTactic(s: GameState, b: Battle, side: 'a' | 'd'): Tattica {
   else if (cav > men * 0.3 && rand(s) < 0.4) t = 'finta';
   if (g?.tratto === 'cauto' && t === 'assalto') t = 'difesa';
   // un generale abile prevede la mossa avversaria
+  const avail = unlockedTactics(s.nazioni[mine[0]?.owner]);
+  if (!avail.includes(t)) t = men < emen * 0.8 ? 'difesa' : 'assalto';
   if (rand(s) < skill / 9) {
     const other = side === 'a' ? b.d.tattica : b.a.tattica;
     let best: Tattica = t, bv = TACTIC_MATRIX[t][other] ?? 1;
-    for (const c of Object.keys(TACTIC_MATRIX) as Tattica[]) {
+    for (const c of avail) {
       const v = TACTIC_MATRIX[c][other] ?? 1;
       if (c === 'accerchiamento' && cav < ecav) continue;
       if (v > bv) { bv = v; best = c; }
@@ -345,7 +345,7 @@ export function battleDay(s: GameState, b: Battle) {
     for (const [t, m] of Object.entries(lines.center)) { const e = eff(n, t as UnitType, terreno); shock += (m ?? 0) * e.urto; tir += (m ?? 0) * e.tiro * 0.5; if (t === 'elefanti') elef += m ?? 0; }
     for (const [t, m] of Object.entries(lines.flank)) { const e = eff(n, t as UnitType, terreno); flank += (m ?? 0) * e.urto * (1 + 0.3 * e.aggiramento); agg += (m ?? 0) * e.aggiramento; ins += (m ?? 0) * e.inseguimento; }
     for (const [t, m] of Object.entries(lines.ranged)) { const e = eff(n, t as UnitType, terreno); tir += (m ?? 0) * e.tiro; }
-    let mult = (1 + 0.06 * (gen?.abilita ?? 0)) * (TACTIC_MATRIX[tact][enemyTact] ?? 1) * (0.55 + 0.45 * morale);
+    let mult = (1 + 0.06 * ((gen?.abilita ?? 0) + mv(n, 'generale'))) * (TACTIC_MATRIX[tact][enemyTact] ?? 1) * (0.55 + 0.45 * morale);
     if (n.sovrano.tratti.includes('audace')) mult *= 1.05;
     if (tact === 'assalto') shock *= 1.2;
     if (tact === 'difesa') shock *= 0.85;
@@ -503,7 +503,13 @@ function endBattle(s: GameState, b: Battle, winner: 'a' | 'd', Pw: { ins: number
     if (extra > 300) b.log.push(`I vincitori inseguono i fuggiaschi: altre ${fmtMen(extra)} perdite per ${nL.nome}.`);
   }
   for (const a of [...W, ...L]) a.battaglia = undefined;
-  for (const a of W) a.morale = Math.min(1, a.morale + 0.05);
+  for (const a of W) {
+    a.morale = Math.min(1, a.morale + 0.05);
+    if (a.generale && !b.navale) {
+      a.generale.esperienza = (a.generale.esperienza ?? 0) + 1;
+      if (a.generale.abilita < 6 && a.generale.esperienza >= 3 + a.generale.abilita && rand(s) < 0.5) { a.generale.abilita++; a.generale.esperienza = 0; b.log.push(`${a.generale.nome} si fa una fama di condottiero (abilità ${a.generale.abilita}).`); }
+    }
+  }
   for (const a of L) {
     a.morale = Math.min(a.morale, 0.15);
     const t = retreatTarget(s, a);
@@ -516,7 +522,8 @@ function endBattle(s: GameState, b: Battle, winner: 'a' | 'd', Pw: { ins: number
   }
   // generali
   for (const a of L) if (a.generale && rand(s) < 0.12) {
-    b.log.push(`Il generale ${a.generale.nome} cade sul campo.`);
+    b.log.push(a.generale.sovrano ? `${a.generale.nome}, che guidava l’esercito in persona, cade sul campo!` : `Il generale ${a.generale.nome} cade sul campo.`);
+    if (a.generale.sovrano) { s.nazioni[a.owner].sovrano.eta = 200; log(s, `${a.generale.nome} di ${s.nazioni[a.owner].nome} muore in battaglia!`, 'dinastia', b.loc, [a.owner]); }
     s.nazioni[a.owner].generali = s.nazioni[a.owner].generali.filter((g) => g.id !== a.generale!.id);
     a.generale = null;
   }
@@ -575,14 +582,23 @@ export function seaInterception(s: GameState) {
 
 // ——— Assedi e occupazione ———
 export function sieges(s: GameState) {
+  const byLoc = new Map<string, Army[]>();
+  for (const a of s.armate) if (a.kind === 'terra' && !a.battaglia && !a.ritirata && !a.path.length && s.province[a.loc]) (byLoc.get(a.loc) ?? byLoc.set(a.loc, []).get(a.loc)!).push(a);
   for (const p of Object.values(s.province)) {
-    const here = s.armate.filter((a) => a.loc === p.id && a.kind === 'terra' && !a.battaglia && !a.ritirata && !a.path.length);
+    const here = byLoc.get(p.id) ?? [];
+    if (!here.length && !p.assedio) {
+      if (p.controller === p.owner || s.nazioni[p.controller]?.libera) {
+        const max = fortLevel(s, p) * 1500 * (1 + mv(s.nazioni[p.controller], 'fortezza'));
+        if (p.guarnigione < max) p.guarnigione = Math.min(max, p.guarnigione + max * 0.01 + 5);
+      }
+      continue;
+    }
     const hostile = here.filter((a) => atWar(s, a.owner, p.controller));
     const defenders = here.filter((a) => !atWar(s, a.owner, p.controller) && (a.owner === p.controller || sameSide(s, a.owner, p.controller)));
     // liberazione: il proprietario (o alleato) rientra in una provincia occupata
     if (!hostile.length) {
       if (p.assedio) p.assedio = undefined;
-      const max = fortLevel(s, p) * 1500 * (s.nazioni[p.controller]?.tech.includes('fortificazioni') ? 1.4 : 1);
+      const max = fortLevel(s, p) * 1500 * (1 + mv(s.nazioni[p.controller], 'fortezza'));
       p.guarnigione = Math.min(max, p.guarnigione + max * 0.01 + 5);
       continue;
     }
@@ -601,7 +617,7 @@ export function sieges(s: GameState) {
       const macchine = side.reduce((t, a) => t + (a.units.macchine ?? 0), 0);
       let rate = 100 * (men / (men + p.guarnigione * 3)) / (fort * 60);
       rate *= 1 + Math.min(1.2, (macchine / 1000) * 0.6);
-      if (nL.tech.includes('assedio')) rate *= 1.3;
+      rate *= 1 + mv(nL, 'assedio');
       if (side.some((a) => a.generale?.tratto === 'assediatore')) rate *= 1.25;
       if (p.costiera) {
         const seas = coastSeas(p.id);
@@ -617,7 +633,7 @@ export function sieges(s: GameState) {
       if (assault) {
         for (const a of side) a.assalto = false;
         const atk = side.reduce((t, a) => t + totalMen(a.units) * avgUrto(s, a), 0);
-        const def = p.guarnigione * (1 + fort * 0.6) * (s.nazioni[p.controller]?.tech.includes('fortificazioni') ? 1.4 : 1);
+        const def = p.guarnigione * (1 + fort * 0.6) * (1 + mv(s.nazioni[p.controller], 'fortezza'));
         const chance = clamp(atk / (atk + def * 5) + as.progresso / 200, 0.05, 0.9);
         const loss = def * (0.4 + rand(s) * 0.4) + men * 0.03;
         applyLosses(s, side, sideUnits(side), loss);
@@ -667,7 +683,7 @@ export function supplyLimit(s: GameState, id: string, owner: string) {
   if (!p) return 30000;
   let lim = (5000 + p.pop * 100) * TERRAIN[p.terreno].rifornimento;
   if (!isFriendlyTerritory(s, owner, id)) lim *= 0.6;
-  if (s.nazioni[owner]?.tech.includes('logistica')) lim *= 1.4;
+  lim *= Math.max(0.3, 1 + mv(s.nazioni[owner], 'rifornimento')) * (1 + 0.3 * (p.edifici.granaio ?? 0));
   const mese = Math.floor((s.giorno % 360) / 30);
   if ((mese >= 11 || mese <= 1) && (p.terreno === 'montagna' || p.terreno === 'foresta')) lim *= 0.6;
   if (mese >= 5 && mese <= 7 && p.terreno === 'deserto') lim *= 0.6;
@@ -692,6 +708,7 @@ export function monthlyMilitary(s: GameState) {
       if (men > lim) frac += Math.min(0.1, (men / lim - 1) * 0.04);
       if (!isFriendlyTerritory(s, owner, loc)) frac += 0.005;
     }
+    frac *= Math.max(0.2, 1 + mv(n, 'attrito'));
     if (frac > 0) {
       for (const a of arms) for (const t of Object.keys(a.units) as UnitType[]) a.units[t]! *= 1 - frac;
       if (frac > 0.03 && owner === s.giocatore) log(s, `Le truppe a ${isSea(loc) ? SEA_NAME[loc] : s.province[loc].nome} soffrono la fame e le malattie (−${Math.round(frac * 100)}%).`, 'guerra', loc, [owner]);
@@ -759,3 +776,25 @@ export function nodeName(s: GameState, id: string) {
   return isSea(id) ? SEA_NAME[id] : s.province[id]?.nome ?? id;
 }
 export function nodeExists(id: string) { return !!(MP[id] || MS[id]); }
+
+// coda di priorità minima per i percorsi
+export class MinHeap<T> {
+  private k: number[] = []; private v: T[] = [];
+  get size() { return this.k.length; }
+  push(key: number, val: T) {
+    let i = this.k.length; this.k.push(key); this.v.push(val);
+    while (i > 0) { const p = (i - 1) >> 1; if (this.k[p] <= key) break; this.k[i] = this.k[p]; this.v[i] = this.v[p]; i = p; }
+    this.k[i] = key; this.v[i] = val;
+  }
+  pop(): [number, T] | undefined {
+    if (!this.k.length) return undefined;
+    const top: [number, T] = [this.k[0], this.v[0]];
+    const key = this.k.pop()!, val = this.v.pop()!;
+    if (this.k.length) {
+      let i = 0;
+      for (;;) { let c = 2 * i + 1; if (c >= this.k.length) break; if (c + 1 < this.k.length && this.k[c + 1] < this.k[c]) c++; if (this.k[c] >= key) break; this.k[i] = this.k[c]; this.v[i] = this.v[c]; i = c; }
+      this.k[i] = key; this.v[i] = val;
+    }
+    return top;
+  }
+}

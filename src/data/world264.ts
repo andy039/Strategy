@@ -2,7 +2,7 @@
 // Coordinate reali (lon, lat) delle città capoluogo di ogni provincia.
 // Questo file è letto sia dal gioco sia dalla pipeline che genera la mappa.
 
-export type Governo = 'monarchia' | 'repubblica' | 'tribale' | 'lega';
+export type Governo = 'monarchia' | 'repubblica' | 'tribale' | 'lega' | 'oligarchia' | 'tirannide' | 'teocrazia' | 'impero';
 
 export interface PersonaDef { nome: string; eta: number; tratti?: string[] }
 
@@ -368,11 +368,11 @@ const N = (
 
 export const NATIONS: NationDef[] = [
   N('roma', 'Repubblica Romana', '#c8323c', 'repubblica', 'latina', 'lazio', 'Gens Claudia', { nome: 'Appio Claudio Caudice', eta: 46, tratti: ['ambizioso'] }),
-  N('cartagine', 'Cartagine', '#8e44ad', 'repubblica', 'punica', 'cartagine', 'Famiglia di Annone', { nome: 'Annone il Vecchio', eta: 54, tratti: ['mercante'] }),
+  N('cartagine', 'Cartagine', '#8e44ad', 'oligarchia', 'punica', 'cartagine', 'Famiglia di Annone', { nome: 'Annone il Vecchio', eta: 54, tratti: ['mercante'] }),
   N('siracusa', 'Siracusa', '#e8882c', 'monarchia', 'greca', 'siracusa', 'Casa di Ierone', { nome: 'Ierone II', eta: 44, tratti: ['saggio', 'prudente'] }, { nome: 'Gelone', eta: 2 }),
   N('macedonia', 'Regno di Macedonia', '#2e6fd0', 'monarchia', 'macedone', 'macedonia', 'Antigonidi', { nome: 'Antigono II Gonata', eta: 55, tratti: ['stratega'] }, { nome: 'Demetrio', eta: 12 }),
   N('egitto', 'Egitto tolemaico', '#e9c13b', 'monarchia', 'greca', 'alessandria', 'Tolemaidi', { nome: 'Tolomeo II Filadelfo', eta: 45, tratti: ['erudito', 'mercante'] }, { nome: 'Tolomeo', eta: 20 }),
-  N('seleucidi', 'Impero seleucide', '#1aa39a', 'monarchia', 'greca', 'siria', 'Seleucidi', { nome: 'Antioco I Sotere', eta: 60, tratti: ['prudente'] }, { nome: 'Antioco', eta: 22 }),
+  N('seleucidi', 'Impero seleucide', '#1aa39a', 'impero', 'greca', 'siria', 'Seleucidi', { nome: 'Antioco I Sotere', eta: 60, tratti: ['prudente'] }, { nome: 'Antioco', eta: 22 }),
   N('epiro', 'Regno d’Epiro', '#d0508c', 'monarchia', 'greca', 'molossia', 'Eacidi', { nome: 'Alessandro II', eta: 31, tratti: ['audace'] }, { nome: 'Pirro', eta: 3 }),
   N('cirene', 'Regno di Cirene', '#c99b5a', 'monarchia', 'greca', 'cirene', 'Casa di Maga', { nome: 'Maga', eta: 53, tratti: ['ambizioso'] }, { nome: 'Berenice', eta: 3 }),
   N('pergamo', 'Pergamo', '#5ec4e6', 'monarchia', 'greca', 'pergamo', 'Attalidi', { nome: 'Filetero', eta: 79, tratti: ['mercante'] }, { nome: 'Eumene', eta: 40 }),
@@ -380,7 +380,7 @@ export const NATIONS: NationDef[] = [
   N('ponto', 'Regno del Ponto', '#a0522d', 'monarchia', 'persiana', 'ponto', 'Mitridatidi', { nome: 'Ariobarzane', eta: 42 }, { nome: 'Mitridate', eta: 10 }),
   N('cappadocia', 'Cappadocia', '#b5838d', 'monarchia', 'anatolica', 'cappadocia', 'Ariaratidi', { nome: 'Ariaramne', eta: 45, tratti: ['prudente'] }, { nome: 'Ariarate', eta: 15 }),
   N('galati', 'Galati', '#6d8f3a', 'tribale', 'galata', 'galazia', 'Tolistobogi', { nome: 'Leonnorio', eta: 50, tratti: ['audace'] }),
-  N('rodi', 'Repubblica di Rodi', '#f07f6a', 'repubblica', 'greca', 'rodi', 'Pritanei', { nome: 'Agatagoro', eta: 50, tratti: ['mercante'] }),
+  N('rodi', 'Repubblica di Rodi', '#f07f6a', 'oligarchia', 'greca', 'rodi', 'Pritanei', { nome: 'Agatagoro', eta: 50, tratti: ['mercante'] }),
   N('lega_achea', 'Lega achea', '#3f8fb0', 'lega', 'greca', 'acaia', 'Strateghi achei', { nome: 'Margo di Cerinea', eta: 40 }),
   N('etolia', 'Lega etolica', '#8a6d3b', 'lega', 'greca', 'etolia', 'Strateghi etoli', { nome: 'Polieucto', eta: 45, tratti: ['audace'] }),
   N('beozia', 'Lega beotica', '#9aa64a', 'lega', 'greca', 'beozia', 'Beotarchi', { nome: 'Ascondas', eta: 48 }),
@@ -388,7 +388,7 @@ export const NATIONS: NationDef[] = [
   N('sparta', 'Sparta', '#b0303a', 'monarchia', 'greca', 'laconia', 'Agiadi', { nome: 'Acrotato', eta: 38, tratti: ['stratega'] }),
   N('creta', 'Città cretesi', '#4fb3a3', 'lega', 'greca', 'creta_e', 'Kosmoi', { nome: 'Cidante', eta: 44 }),
   N('bisanzio', 'Bisanzio', '#d4a017', 'repubblica', 'greca', 'bisanzio', 'Ieromnemoni', { nome: 'Leone', eta: 50, tratti: ['mercante'] }),
-  N('massalia', 'Massalia', '#4aa3df', 'repubblica', 'greca', 'massalia', 'Timuchi', { nome: 'Pitea', eta: 55, tratti: ['erudito'] }),
+  N('massalia', 'Massalia', '#4aa3df', 'oligarchia', 'greca', 'massalia', 'Timuchi', { nome: 'Pitea', eta: 55, tratti: ['erudito'] }),
   N('illiri', 'Regno illirico', '#9b4dca', 'monarchia', 'illirica', 'illiria', 'Ardiei', { nome: 'Pleurato', eta: 40, tratti: ['audace'] }, { nome: 'Agrone', eta: 15 }),
   N('dardani', 'Dardani', '#7d6b5d', 'tribale', 'illirica', 'dardania', 'Casa di Longaro', { nome: 'Longaro', eta: 38 }),
   N('odrisi', 'Regno odrisio', '#c2703d', 'monarchia', 'tracia', 'odrisia', 'Odrisi', { nome: 'Seute IV', eta: 36 }, { nome: 'Coti', eta: 12 }),

@@ -1,5 +1,5 @@
 import type { Edificio, ShipType, Tattica, Terreno, UnitType } from './defs';
-import type { Governo } from '../data/world264';
+import type { Bene } from './content';
 
 export type Units = Partial<Record<UnitType, number>>; // uomini per tipo
 export type Ships = Partial<Record<ShipType, number>>;
@@ -17,6 +17,8 @@ export interface Generale {
   abilita: number; // 1..6
   tratto?: 'aggiratore' | 'assediatore' | 'veloce' | 'carismatico' | 'cauto';
   eta: number;
+  esperienza?: number;
+  sovrano?: boolean; // è il sovrano in persona
 }
 
 export interface Province {
@@ -40,6 +42,10 @@ export interface Province {
   assedio?: Assedio;
   rivendicazioni: string[]; // nazioni che la reclamano
   occupataDa?: number; // giorno di inizio occupazione
+  bene: Bene;
+  focus: string;
+  focusDa?: number;
+  colonia?: { owner: string; giorni: number };
 }
 
 export interface Assedio {
@@ -105,7 +111,7 @@ export interface Nation {
   id: string;
   nome: string;
   colore: string;
-  governo: Governo;
+  governo: string;
   cultura: string;
   capitale: string;
   dinastia: string;
@@ -119,7 +125,19 @@ export interface Nation {
   stanchezza: number;
   tasse: 0 | 1 | 2;
   tech: string[];
-  ricerca: string | null;
+  ricerca: string | null; // ricerca civile
+  ricercaM: string | null; // ricerca militare
+  progC: number; progM: number;
+  quotaMil: number; // quota del sapere alla ricerca militare (0..1)
+  leggi: Record<string, string>;
+  leggiDa: Record<string, number>;
+  riformaDa?: number;
+  consiglio: Record<string, Persona | null>;
+  candidati?: { giorno: number; per: Record<string, Persona[]> };
+  famiglia: Persona[];
+  beni: Record<Bene, number>;
+  flussi?: Record<Bene, { prod: number; cons: number; scambio: number }>;
+  libera?: boolean;
   opinione: Record<string, number>;
   alleati: string[];
   signore: string | null;
@@ -157,4 +175,5 @@ export interface GameState {
   eventi: GameEvent[];
   log: LogEntry[];
   nextId: number;
+  guerreFuture: { giorno: number; nome: string; att: string[]; dif: string[]; avvisato?: boolean }[];
 }

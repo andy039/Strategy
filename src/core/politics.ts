@@ -1,23 +1,32 @@
-// Politica interna ed estera: stabilità, rivolte, dinastie, elezioni, guerre, pace, vassalli.
+// Politica interna ed estera: stabilità, rivolte, dinastie, governi, consiglio, leggi, guerre, pace, vassalli.
+import { GOVERNI, LEGGI, RUOLI } from './content';
 import { cultureOf } from './defs';
 import { landNeighbors, coastSeas, seaCoasts } from './map';
 import { log } from './log';
 import { armyStrength, canEnter, sameSide } from './military';
-import { addAlliance, atWar, breakAlliance, composeArmy, enemiesOf, makeGenerale, makePersona, newArmy, warsOf } from './state';
+import { mv } from './mods';
+import { addAlliance, atWar, breakAlliance, composeArmy, emptyBeni, enemiesOf, makeGenerale, makePersona, newArmy, warsOf } from './state';
 import type { GameEvent, GameState, Nation, Persona, Province, War } from './types';
-import { clamp, pick, rand, romanNumeral, totalMen } from './util';
+import { clamp, pick, rand, romanNumeral } from './util';
 import { budget } from './economy';
 
 export const REBELS = 'ribelli';
+type Ask = (e: Omit<GameEvent, 'id'>) => void;
+
+export function blankNation(id: string, nome: string, colore: string, governo: string, cultura: string, capitale: string, sovrano: Persona): Nation {
+  return {
+    id, nome, colore, governo, cultura, capitale, dinastia: `Casa di ${sovrano.nome.split(' ')[0]}`, sovrano, erede: null, regnanti: {},
+    oro: 30, sapere: 0, stabilita: 45, manodopera: 1000, stanchezza: 0, tasse: 1, tech: [], ricerca: null, ricercaM: null, progC: 0, progM: 0,
+    quotaMil: 0.4, leggi: Object.fromEntries(Object.entries(LEGGI).map(([k, v]) => [k, v.default])), leggiDa: {},
+    consiglio: { cancelliere: null, tesoriere: null, maresciallo: null, sacerdote: null }, famiglia: [], beni: emptyBeni(),
+    opinione: {}, alleati: [], signore: null, tregue: {}, generali: [], prestigio: 0, viva: true, elefanti: false,
+  };
+}
 
 export function ensureRebels(s: GameState) {
   if (s.nazioni[REBELS]) return s.nazioni[REBELS];
-  const n: Nation = {
-    id: REBELS, nome: 'Ribelli', colore: '#3a3a3a', governo: 'tribale', cultura: 'greca', capitale: '', dinastia: '',
-    sovrano: { nome: '—', eta: 30, tratti: [], amm: 0, dip: 0, mil: 2 }, erede: null, regnanti: {}, oro: 0, sapere: 0,
-    stabilita: 50, manodopera: 0, stanchezza: 0, tasse: 1, tech: [], ricerca: null, opinione: {}, alleati: [], signore: null,
-    tregue: {}, generali: [], prestigio: 0, viva: true, elefanti: false, ribelle: true,
-  };
+  const n = blankNation(REBELS, 'Ribelli', '#3a3a3a', 'tribale', 'greca', '', { nome: '—', eta: 30, tratti: [], amm: 0, dip: 0, mil: 2 });
+  n.ribelle = true;
   s.nazioni[REBELS] = n;
   return n;
 }
@@ -42,38 +51,50 @@ export function sidePower(s: GameState, id: string) {
   if (n.signore) p += nationPower(s, n.signore) * 0.8;
   return p;
 }
+const active = (n: Nation) => n.viva && !n.ribelle && !n.libera;
 
 // ——— Stabilità e malcontento (mensile) ———
 export function monthlyInternal(s: GameState) {
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.ribelle) continue;
+    if (!active(n)) continue;
     const provs = provincesOf(s, n.id);
     const pop = provs.reduce((t, p) => t + p.pop, 0) || 1;
+    const strFac = Math.max(0.1, 1 + mv(n, 'straniero'));
     const foreign = provs.filter((p) => p.cultura !== n.cultura).reduce((t, p) => t + p.pop, 0) / pop;
-    const t = n.sovrano.tratti;
-    let target = 52 + n.sovrano.amm * 2 + (t.includes('saggio') ? 5 : 0) + (n.tech.includes('diritto') ? 6 : 0)
-      - (t.includes('debole') ? 8 : 0) - (t.includes('ambizioso') ? 2 : 0) - n.stanchezza * 0.35
-      - [-5, 0, 10][n.tasse] - (n.oro < 0 ? 15 : 0) - foreign * (n.tech.includes('amministrazione') ? 8 : 16)
+    let target = 52 + mv(n, 'stabilita') - n.stanchezza * 0.35 - [-5, 0, 10][n.tasse] - (n.oro < 0 ? 15 : 0) - foreign * 16 * strFac
       + clamp(n.prestigio / 15, -10, 10) - (warsOf(s, n.id).length ? 3 : 0);
-    if (n.erede === null && n.governo === 'monarchia') target -= 4;
+    if (n.erede === null && GOVERNI[n.governo]?.succ === 'ereditaria') target -= 4;
     n.stabilita = clamp(n.stabilita + (target - n.stabilita) * 0.08, 0, 100);
     n.stanchezza = clamp(n.stanchezza + (warsOf(s, n.id).length ? 0.4 : -2), 0, 100);
     n.prestigio *= 0.98;
+    const flat = mv(n, 'malcontento');
     for (const p of provs) {
       const army = s.armate.some((a) => a.owner === n.id && a.loc === p.id && a.kind === 'terra');
-      let tg = (p.cultura !== n.cultura ? (n.tech.includes('amministrazione') ? 9 : 18) : 0) + Math.max(0, 50 - n.stabilita) * 0.6
-        - 8 * (p.edifici.tempio ?? 0) - (t.includes('pio') ? 5 : 0) - (t.includes('crudele') ? 5 : 0)
-        - (n.tech.includes('diritto') ? 5 : 0) + [-5, 0, 12][n.tasse] - (army ? 10 : 0) + (p.occupataDa ? 10 : 0);
+      let tg = (p.cultura !== n.cultura ? 18 * strFac : 0) + Math.max(0, 50 - n.stabilita) * 0.6 + flat
+        - 8 * (p.edifici.tempio ?? 0) - 6 * (p.edifici.foro ?? 0) + [-5, 0, 12][n.tasse] - (army ? 10 : 0) + (p.occupataDa ? 10 : 0)
+        - (p.focus === 'ordine' ? 15 : 0);
       if (p.rivendicazioni.some((r) => r !== n.id && s.nazioni[r]?.viva && cultureOf(s.nazioni[r].cultura) === cultureOf(p.cultura))) tg += 6;
       p.malcontento = clamp(p.malcontento + (tg - p.malcontento) * 0.15 + (rand(s) - 0.5) * 3, 0, 100);
       if (p.malcontento > 60 && !army && p.controller === n.id && !p.assedio && rand(s) < (p.malcontento - 55) / 250) spawnRevolt(s, p);
     }
+    // congiure nel consiglio
+    if (n.stabilita < 30 && rand(s) < 0.03) {
+      const plotter = Object.entries(n.consiglio).find(([, c]) => c && c.tratti.includes('ambizioso'));
+      if (plotter) {
+        const [ruolo, c] = plotter as [string, Persona];
+        n.consiglio[ruolo] = null;
+        const prov = provs.filter((p) => !p.capitale && p.controller === n.id).sort((a, b) => b.malcontento - a.malcontento)[0];
+        if (prov) {
+          log(s, `Congiura a corte! ${c.nome}, ${RUOLI[ruolo].nome.toLowerCase()} di ${n.nome}, fugge e solleva le province contro il governo.`, 'dinastia', prov.id, [n.id]);
+          spawnRevolt(s, prov, c.nome);
+          (n as Nation & { pretendente?: Persona }).pretendente = c;
+        }
+      }
+    }
   }
-  // secessioni
   for (const p of Object.values(s.province)) {
     if (p.controller === REBELS && p.occupataDa !== undefined && s.giorno - p.occupataDa > 150) secede(s, p);
   }
-  // le armate ribelli senza scopo si sciolgono
   for (const a of s.armate) if (a.owner === REBELS && !a.path.length && a.morale < 0.3 && rand(s) < 0.2) a.units = {};
 }
 
@@ -84,112 +105,117 @@ export function spawnRevolt(s: GameState, p: Province, pretendente?: string) {
   a.ribelli = pretendente ? `pretendente:${p.owner}` : p.id;
   a.morale = 0.9;
   a.generale = makeGenerale(s, p.cultura, 1 + Math.floor(rand(s) * 3));
+  if (pretendente) for (const k of Object.keys(a.units)) a.units[k as keyof typeof a.units]! *= 2;
   s.armate.push(a);
   p.malcontento = Math.max(20, p.malcontento - 25);
   log(s, pretendente
-    ? `Guerra civile! ${pretendente} reclama il trono di ${s.nazioni[p.owner].nome} e solleva ${p.nome}.`
+    ? `Guerra civile! ${pretendente} reclama il potere in ${s.nazioni[p.owner].nome} e solleva ${p.nome}.`
     : `Rivolta a ${p.citta}! ${men.toLocaleString('it-IT')} insorti prendono le armi contro ${s.nazioni[p.owner].nome}.`, 'rivolta', p.id, [p.owner]);
 }
 
 let libCounter = 0;
 function secede(s: GameState, p: Province) {
   const old = s.nazioni[p.owner];
-  // i ribelli di un pretendente prendono il trono invece di secedere
   const rebArmy = s.armate.find((a) => a.owner === REBELS && a.loc === p.id);
   if (rebArmy?.ribelli?.startsWith('pretendente:')) return;
   const id = `lib_${p.id}_${++libCounter}_${s.giorno}`;
   const grp = cultureOf(p.cultura).gruppo;
-  const nome = ['ellenistica'].includes(grp) || p.cultura === 'greca' ? `Polis di ${p.citta}` : ['celtica', 'galata', 'iberica', 'lusitana', 'celtiberica', 'illirica', 'tracia', 'dacica', 'nomade', 'sarmatica', 'africana', 'araba'].includes(grp) ? `Tribù di ${p.nome}` : `Regno di ${p.nome}`;
-  const h = Math.floor(rand(s) * 360);
-  const n: Nation = {
-    id, nome, colore: `hsl(${h} 45% 52%)`, governo: nome.startsWith('Polis') ? 'repubblica' : nome.startsWith('Tribù') ? 'tribale' : 'monarchia',
-    cultura: p.cultura, capitale: p.id, dinastia: '', sovrano: makePersona(s, p.cultura, 30 + Math.floor(rand(s) * 20)), erede: null, regnanti: {},
-    oro: 30, sapere: 0, stabilita: 45, manodopera: 1000, stanchezza: 0, tasse: 1, tech: [], ricerca: null, opinione: {}, alleati: [],
-    signore: null, tregue: {}, generali: [], prestigio: 0, viva: true, elefanti: false,
-  };
-  n.dinastia = `Casa di ${n.sovrano.nome}`;
-  if (n.governo === 'repubblica') n.elezione = s.giorno + 360;
+  const nome = grp === 'ellenistica' ? `Polis di ${p.citta}` : ['celtica', 'galata', 'iberica', 'lusitana', 'celtiberica', 'illirica', 'tracia', 'dacica', 'nomade', 'sarmatica', 'africana', 'araba', 'tribale', 'germanica', 'bantu'].includes(grp) ? `Tribù di ${p.nome}` : `Regno di ${p.nome}`;
+  const gov = nome.startsWith('Polis') ? 'repubblica' : nome.startsWith('Tribù') ? 'tribale' : 'monarchia';
+  const n = blankNation(id, nome, `hsl(${Math.floor(rand(s) * 360)} 45% 52%)`, gov, p.cultura, p.id, makePersona(s, p.cultura, 30 + Math.floor(rand(s) * 20)));
+  n.tech = old ? old.tech.filter((t) => rand(s) < 0.6) : [];
+  if (gov === 'repubblica') n.elezione = s.giorno + 360;
   s.nazioni[id] = n;
   for (const o of Object.values(s.nazioni)) { o.opinione[id] = 0; n.opinione[o.id] = 0; }
   p.owner = id; p.controller = id; p.occupataDa = undefined; p.capitale = true; p.malcontento = 10;
   p.rivendicazioni.push(id);
   for (const a of s.armate) if (a.owner === REBELS && a.loc === p.id) { a.owner = id; a.ribelli = undefined; a.nome = `Esercito di ${p.citta}`; }
-  if (old && old.viva) {
-    s.guerre.push({ id: s.nextId++, nome: `Guerra d’indipendenza di ${p.citta}`, att: [id], dif: [old.id], inizio: s.giorno, punteggioBattaglie: 5 });
-  }
+  if (old && old.viva) s.guerre.push({ id: s.nextId++, nome: `Guerra d’indipendenza di ${p.citta}`, att: [id], dif: [old.id], inizio: s.giorno, punteggioBattaglie: 5 });
   log(s, `${p.nome} proclama l’indipendenza da ${old?.nome ?? '—'}: nasce ${nome}.`, 'rivolta', p.id, [id, old?.id ?? '']);
 }
 
 // ——— Dinastie e successioni (mensile) ———
 function deathChance(eta: number) {
-  const annual = 0.005 + 0.0003 * Math.exp((eta - 20) / 8.5);
-  return annual / 12;
+  return (0.005 + 0.0003 * Math.exp((eta - 20) / 8.5)) / 12;
 }
-export function monthlyDynasty(s: GameState, ask: (e: Omit<GameEvent, 'id'>) => void) {
+export function isHereditary(n: Nation) { return GOVERNI[n.governo]?.succ === 'ereditaria' || GOVERNI[n.governo]?.succ === 'tribale'; }
+
+export function monthlyDynasty(s: GameState, ask: Ask) {
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.ribelle) continue;
+    if (!active(n)) continue;
     n.sovrano.eta += 1 / 12;
-    if (n.erede) n.erede.eta += 1 / 12;
-    for (const g of n.generali) g.eta += 1 / 12;
-    n.generali = n.generali.filter((g) => g.eta < 75 || rand(s) > 0.02);
-    // nuovi generali
-    const want = clamp(Math.round(s.armate.filter((a) => a.owner === n.id && a.kind === 'terra').length), 1, 6);
-    if (n.generali.length < want && rand(s) < 0.08) n.generali.push(makeGenerale(s, n.cultura));
-    if (n.erede && rand(s) < deathChance(n.erede.eta) * 0.8) {
-      log(s, `${n.erede.nome}, erede di ${n.nome}, muore prematuramente.`, 'dinastia', undefined, [n.id]);
-      n.erede = null;
-      n.stabilita = clamp(n.stabilita - 5, 0, 100);
-    }
-    if (n.governo === 'monarchia' || n.governo === 'tribale') {
-      if (!n.erede && n.sovrano.eta > 17 && n.sovrano.eta < 58 && rand(s) < 0.035) {
-        n.erede = makePersona(s, n.cultura, 0);
-        if (rand(s) < 0.35) n.erede.nome = n.sovrano.nome.replace(/ [IVX]+$/, '').split(' ')[0];
-        if (n.id === s.giocatore) log(s, `Nasce un erede al trono: ${n.erede.nome}.`, 'dinastia', undefined, [n.id]);
+    for (const f of n.famiglia) f.eta += 1 / 12;
+    if (n.erede && !n.famiglia.includes(n.erede)) n.erede.eta += 1 / 12;
+    for (const g of n.generali) if (!g.sovrano) g.eta += 1 / 12;
+    for (const c of Object.values(n.consiglio)) if (c) c.eta += 1 / 12;
+    n.generali = n.generali.filter((g) => g.sovrano || g.eta < 75 || rand(s) > 0.02);
+    const want = clamp(s.armate.filter((a) => a.owner === n.id && a.kind === 'terra').length, 1, 6);
+    if (n.generali.filter((g) => !g.sovrano).length < want && rand(s) < 0.08) n.generali.push(makeGenerale(s, n.cultura));
+    // morti in famiglia
+    for (const f of [...n.famiglia]) if (rand(s) < deathChance(f.eta) * (f.eta < 5 ? 3 : 1)) {
+      n.famiglia = n.famiglia.filter((x) => x !== f);
+      if (n.erede === f) {
+        n.erede = n.famiglia.sort((a, b) => b.eta - a.eta)[0] ?? null;
+        n.stabilita = clamp(n.stabilita - 5, 0, 100);
+        log(s, `${f.nome}, erede di ${n.nome}, muore prematuramente.${n.erede ? ` Il nuovo erede è ${n.erede.nome}.` : ''}`, 'dinastia', undefined, [n.id]);
       }
     }
+    // consiglieri anziani
+    for (const [r, c] of Object.entries(n.consiglio)) if (c && rand(s) < deathChance(c.eta)) { n.consiglio[r] = null; if (n.id === s.giocatore) log(s, `Muore ${c.nome}, ${RUOLI[r].nome.toLowerCase()}: il posto nel consiglio è vacante.`, 'dinastia', undefined, [n.id]); }
+    if (isHereditary(n) && n.sovrano.eta > 17 && n.sovrano.eta < 58 && n.famiglia.length < 5 && rand(s) < 0.03) {
+      const c = makePersona(s, n.cultura, 0);
+      if (rand(s) < 0.35) c.nome = n.sovrano.nome.replace(/ [IVX]+$/, '').split(' ')[0];
+      n.famiglia.push(c);
+      if (!n.erede) n.erede = c;
+      if (n.id === s.giocatore) log(s, `Nasce ${c.nome}, figlio di ${n.sovrano.nome}.`, 'dinastia', undefined, [n.id]);
+    }
     if (rand(s) < deathChance(n.sovrano.eta) * (n.sovrano.tratti.includes('malato') ? 3 : 1)) succession(s, n, ask);
-    else if (n.governo !== 'monarchia' && n.governo !== 'tribale' && n.elezione !== undefined && s.giorno >= n.elezione) election(s, n, ask, false);
+    else if (GOVERNI[n.governo]?.succ === 'elettiva' && n.elezione !== undefined && s.giorno >= n.elezione) election(s, n, ask, false);
   }
 }
 
-function succession(s: GameState, n: Nation, ask: (e: Omit<GameEvent, 'id'>) => void) {
+export function rulerDies(s: GameState, n: Nation, ask: Ask) { succession(s, n, ask); }
+
+function succession(s: GameState, n: Nation, ask: Ask) {
   const morto = n.sovrano;
-  if (n.governo === 'repubblica' || n.governo === 'lega') {
-    log(s, `${morto.nome}, alla guida di ${n.nome}, muore a ${Math.floor(morto.eta)} anni. Si indicono nuove elezioni.`, 'dinastia', undefined, [n.id]);
+  // il sovrano generale lascia il comando
+  for (const a of s.armate) if (a.owner === n.id && a.generale?.sovrano) a.generale = null;
+  n.generali = n.generali.filter((g) => !g.sovrano);
+  const succ = GOVERNI[n.governo]?.succ ?? 'ereditaria';
+  if (succ === 'elettiva' || succ === 'vita') {
+    log(s, `${morto.nome}, alla guida di ${n.nome}, muore a ${Math.floor(morto.eta)} anni. Si sceglie un successore.`, 'dinastia', undefined, [n.id]);
     n.stabilita = clamp(n.stabilita - 3, 0, 100);
     election(s, n, ask, true);
     return;
   }
-  if (n.erede) {
-    const e = n.erede;
+  const e = n.erede ?? n.famiglia.sort((a, b) => b.eta - a.eta)[0] ?? null;
+  if (e) {
+    n.famiglia = n.famiglia.filter((x) => x !== e);
     const base = e.nome.replace(/ [IVX]+$/, '');
     const c = (n.regnanti[base] ?? 0) + 1;
     n.regnanti[base] = c;
     e.nome = c > 1 ? `${base} ${romanNumeral(c)}` : base;
     n.sovrano = e;
-    n.erede = null;
+    n.erede = n.famiglia.sort((a, b) => b.eta - a.eta)[0] ?? null;
     if (e.eta < 16) {
       n.stabilita = clamp(n.stabilita - 12, 0, 100);
-      log(s, `Muore ${morto.nome}. Sale al trono il giovane ${e.nome} (${Math.floor(e.eta)} anni): il regno è affidato a una reggenza.`, 'dinastia', undefined, [n.id]);
+      log(s, `Muore ${morto.nome}. Sale al potere il giovane ${e.nome} (${Math.floor(e.eta)} anni): governa una reggenza.`, 'dinastia', undefined, [n.id]);
     } else {
       n.stabilita = clamp(n.stabilita - 4, 0, 100);
       log(s, `Muore ${morto.nome} a ${Math.floor(morto.eta)} anni. Gli succede ${e.nome}.`, 'dinastia', undefined, [n.id]);
     }
     return;
   }
-  // crisi di successione
   const nuovo = makePersona(s, n.cultura, 25 + Math.floor(rand(s) * 25));
   n.sovrano = nuovo;
-  n.stabilita = clamp(n.stabilita - 20, 0, 100);
-  log(s, `Muore ${morto.nome} senza eredi: crisi di successione in ${n.nome}! Il trono passa a ${nuovo.nome}, un lontano parente.`, 'dinastia', undefined, [n.id]);
-  if (rand(s) < 0.45) {
+  n.stabilita = clamp(n.stabilita - (succ === 'tribale' ? 10 : 20), 0, 100);
+  log(s, `Muore ${morto.nome} senza eredi: crisi di successione in ${n.nome}! Il potere passa a ${nuovo.nome}.`, 'dinastia', undefined, [n.id]);
+  if (rand(s) < (succ === 'tribale' ? 0.25 : 0.45)) {
     const provs = provincesOf(s, n.id).filter((p) => p.controller === n.id && !p.capitale);
     if (provs.length) {
       const p = provs.sort((a, b) => b.malcontento - a.malcontento)[0];
       const pret = makePersona(s, n.cultura, 30 + Math.floor(rand(s) * 20));
       spawnRevolt(s, p, pret.nome);
-      const a = s.armate[s.armate.length - 1];
-      for (const k of Object.keys(a.units)) a.units[k as keyof typeof a.units]! *= 2;
       (n as Nation & { pretendente?: Persona }).pretendente = pret;
     }
   }
@@ -198,28 +224,124 @@ function succession(s: GameState, n: Nation, ask: (e: Omit<GameEvent, 'id'>) => 
 export function makeCandidates(s: GameState, n: Nation) {
   return [0, 1, 2].map(() => makePersona(s, n.cultura, 35 + Math.floor(rand(s) * 25)));
 }
-function election(s: GameState, n: Nation, ask: (e: Omit<GameEvent, 'id'>) => void, urgent: boolean) {
+function election(s: GameState, n: Nation, ask: Ask, urgent: boolean) {
   const cands = makeCandidates(s, n);
-  const termine = n.id === 'roma' ? 360 : 720;
-  n.elezione = s.giorno + termine;
+  const g = GOVERNI[n.governo];
+  n.elezione = g?.mandato ? s.giorno + g.mandato : undefined;
   if (n.id === s.giocatore) {
     ask({
-      tipo: 'elezione', per: n.id, titolo: urgent ? 'Elezioni straordinarie' : 'Elezioni',
-      testo: `Le assemblee di ${n.nome} devono scegliere chi guiderà lo Stato${n.id === 'roma' ? ' come console' : ''}. Quale candidato sosteniamo?`,
+      tipo: 'elezione', per: n.id, titolo: urgent ? 'Elezione straordinaria' : 'Elezioni',
+      testo: `Bisogna scegliere chi guiderà ${n.nome} come ${(g?.titolo ?? 'capo').toLowerCase()}. Quale candidato sosteniamo?`,
       scelte: cands.map((c) => ({ testo: `${c.nome} — amm ${c.amm}, dip ${c.dip}, mil ${c.mil}${c.tratti.length ? ` (${c.tratti.join(', ')})` : ''}`, azione: 'eleggi', dati: c })),
     });
     return;
   }
-  const best = cands.sort((a, b) => b.amm + b.mil + b.dip - (a.amm + a.mil + a.dip))[0];
-  n.sovrano = best;
+  n.sovrano = cands.sort((a, b) => b.amm + b.mil + b.dip - (a.amm + a.mil + a.dip))[0];
 }
 export function applyElection(s: GameState, nid: string, p: Persona) {
   const n = s.nazioni[nid];
   n.sovrano = p;
-  log(s, `${p.nome} è eletto alla guida di ${n.nome}.`, 'dinastia', undefined, [nid]);
+  log(s, `${p.nome} è scelto alla guida di ${n.nome}.`, 'dinastia', undefined, [nid]);
 }
 
-// pretendenti vittoriosi: quando i ribelli di un pretendente prendono la capitale
+// ——— Governo, leggi, consiglio, erede ———
+export function canReform(s: GameState, nid: string, gov: string): string | null {
+  const n = s.nazioni[nid], g = GOVERNI[gov];
+  if (!g) return 'Governo sconosciuto';
+  if (n.governo === gov) return 'È già il nostro governo';
+  if (n.riformaDa !== undefined && s.giorno - n.riformaDa < 360 * 15) return `Riforma possibile tra ${Math.ceil((360 * 15 - (s.giorno - n.riformaDa)) / 360)} anni`;
+  if (n.stabilita < 40) return 'Serve stabilità almeno 40';
+  if (warsOf(s, nid).length) return 'Non durante una guerra';
+  if (g.req?.tech && !n.tech.includes(g.req.tech)) return `Serve la tecnologia richiesta`;
+  if (g.req?.province && provincesOf(s, nid).length < g.req.province) return `Servono almeno ${g.req.province} province`;
+  const c = reformCost(s, nid);
+  if (n.oro < c) return `Servono ${c} talenti`;
+  return null;
+}
+export const reformCost = (s: GameState, nid: string) => Math.round(100 + nationPop(s, nid) * 0.05);
+export function reformGovernment(s: GameState, nid: string, gov: string, ask: Ask): string | null {
+  const err = canReform(s, nid, gov);
+  if (err) return err;
+  const n = s.nazioni[nid], g = GOVERNI[gov];
+  const was = GOVERNI[n.governo];
+  n.oro -= reformCost(s, nid);
+  n.stabilita = clamp(n.stabilita - 20, 0, 100);
+  n.riformaDa = s.giorno;
+  n.governo = gov;
+  if (g.succ === 'ereditaria' && was?.succ !== 'ereditaria') { n.dinastia = `Casa di ${n.sovrano.nome.split(' ')[0]}`; n.elezione = undefined; }
+  if (g.succ === 'elettiva') { n.elezione = s.giorno + (g.mandato ?? 360); n.erede = null; }
+  if (g.succ === 'vita') { n.elezione = undefined; n.erede = null; }
+  log(s, `${n.nome} cambia forma di governo: ora è ${g.nome.toLowerCase()}.`, 'dinastia', undefined, [nid]);
+  void ask;
+  return null;
+}
+export function canChangeLaw(s: GameState, nid: string, cat: string): string | null {
+  const n = s.nazioni[nid];
+  const da = n.leggiDa[cat];
+  if (da !== undefined && s.giorno - da < 360 * 5) return `Si potrà cambiare tra ${Math.ceil((360 * 5 - (s.giorno - da)) / 360)} anni`;
+  if (n.stabilita < 20) return 'Serve stabilità almeno 20';
+  return null;
+}
+export function changeLaw(s: GameState, nid: string, cat: string, opt: string) {
+  const err = canChangeLaw(s, nid, cat);
+  if (err) return err;
+  const n = s.nazioni[nid];
+  if (!LEGGI[cat]?.opzioni[opt] || n.leggi[cat] === opt) return 'Opzione non valida';
+  n.leggi[cat] = opt; n.leggiDa[cat] = s.giorno;
+  n.stabilita = clamp(n.stabilita - 5, 0, 100);
+  return null;
+}
+export function councilCandidates(s: GameState, n: Nation) {
+  if (!n.candidati || s.giorno - n.candidati.giorno > 360) {
+    const per: Record<string, Persona[]> = {};
+    for (const r of Object.keys(RUOLI)) per[r] = [0, 1, 2].map(() => makePersona(s, n.cultura, 28 + Math.floor(rand(s) * 35)));
+    n.candidati = { giorno: s.giorno, per };
+  }
+  return n.candidati.per;
+}
+export function appoint(s: GameState, nid: string, ruolo: string, idx: number) {
+  const n = s.nazioni[nid];
+  const c = councilCandidates(s, n)[ruolo]?.[idx];
+  if (!c) return 'Candidato non valido';
+  const cost = 20 + (c.amm + c.dip + c.mil) * 5;
+  if (n.oro < cost) return `Servono ${cost} talenti`;
+  n.oro -= cost;
+  n.consiglio[ruolo] = c;
+  n.candidati!.per[ruolo] = n.candidati!.per[ruolo].filter((x) => x !== c);
+  return null;
+}
+export function dismiss(s: GameState, nid: string, ruolo: string) {
+  const n = s.nazioni[nid];
+  const c = n.consiglio[ruolo];
+  if (!c) return null;
+  n.consiglio[ruolo] = null;
+  if (c.tratti.includes('ambizioso')) n.stabilita = clamp(n.stabilita - 5, 0, 100);
+  return null;
+}
+export function designateHeir(s: GameState, nid: string, idx: number) {
+  const n = s.nazioni[nid];
+  if (!isHereditary(n)) return 'Solo nei governi ereditari';
+  const p = n.famiglia[idx];
+  if (!p) return 'Familiare non valido';
+  if (n.erede === p) return 'È già l’erede';
+  const eldest = [...n.famiglia].sort((a, b) => b.eta - a.eta)[0];
+  if (p !== eldest) { n.prestigio -= 10; n.stabilita = clamp(n.stabilita - 3, 0, 100); }
+  n.erede = p;
+  return null;
+}
+export function rulerLeads(s: GameState, nid: string, armyId: number) {
+  const n = s.nazioni[nid];
+  const a = s.armate.find((x) => x.id === armyId && x.owner === nid);
+  if (!a) return 'Esercito non valido';
+  for (const x of s.armate) if (x.generale?.sovrano && x.owner === nid) x.generale = null;
+  const g = { id: s.nextId++, nome: n.sovrano.nome, abilita: clamp(n.sovrano.mil, 1, 6), eta: n.sovrano.eta, sovrano: true, tratto: n.sovrano.tratti.includes('stratega') ? 'carismatico' as const : undefined };
+  n.generali = n.generali.filter((x) => !x.sovrano);
+  n.generali.push(g);
+  a.generale = g;
+  return null;
+}
+
+// pretendenti vittoriosi
 export function checkPretenders(s: GameState) {
   for (const n of Object.values(s.nazioni)) {
     const pret = (n as Nation & { pretendente?: Persona }).pretendente;
@@ -229,15 +351,34 @@ export function checkPretenders(s: GameState) {
     if (cap && cap.controller === REBELS) {
       n.sovrano = pret;
       n.dinastia = `Casa di ${pret.nome.split(' ')[0]}`;
-      n.erede = null;
+      n.erede = null; n.famiglia = [];
       n.stabilita = 35;
       for (const p of Object.values(s.province)) if (p.owner === n.id && p.controller === REBELS) { p.controller = n.id; p.occupataDa = undefined; }
       for (const a of rebels) { a.owner = n.id; a.ribelli = undefined; a.nome = `Guardia di ${pret.nome}`; }
       delete (n as Nation & { pretendente?: Persona }).pretendente;
-      log(s, `${pret.nome} conquista il trono di ${n.nome}: inizia la dinastia della ${n.dinastia}.`, 'dinastia', n.capitale, [n.id]);
+      log(s, `${pret.nome} prende il potere in ${n.nome}: inizia la ${n.dinastia}.`, 'dinastia', n.capitale, [n.id]);
     } else if (!rebels.length) {
       delete (n as Nation & { pretendente?: Persona }).pretendente;
-      log(s, `La rivolta del pretendente ${pret.nome} è stata schiacciata.`, 'dinastia', undefined, [n.id]);
+      log(s, `La rivolta di ${pret.nome} è stata schiacciata.`, 'dinastia', undefined, [n.id]);
+    }
+  }
+}
+
+// guerre storiche che scoppiano dopo l'inizio della partita
+export function scheduledWars(s: GameState, ask: Ask) {
+  for (const w of [...s.guerreFuture]) {
+    const involved = [...w.att, ...w.dif].includes(s.giocatore);
+    if (!w.avvisato && involved && s.giorno >= w.giorno - 60) {
+      w.avvisato = true;
+      const enemy = w.att.includes(s.giocatore) ? w.dif : w.att;
+      ask({ tipo: 'info', per: s.giocatore, titolo: 'Venti di guerra', testo: `La tensione con ${enemy.map((x) => s.nazioni[x]?.nome).join(' e ')} cresce: tra circa due mesi scoppierà la ${w.nome}. Prepara le difese e i rifornimenti.`, scelte: [{ testo: 'Ci prepareremo', azione: 'ok' }] });
+    }
+    if (s.giorno >= w.giorno) {
+      s.guerreFuture = s.guerreFuture.filter((x) => x !== w);
+      const att = w.att.filter((x) => s.nazioni[x]?.viva), dif = w.dif.filter((x) => s.nazioni[x]?.viva);
+      if (!att.length || !dif.length || att.some((a) => dif.some((d) => !atWar(s, a, d) && sameSide(s, a, d)))) continue;
+      s.guerre.push({ id: s.nextId++, nome: w.nome, att, dif, inizio: s.giorno, punteggioBattaglie: 0 });
+      log(s, `Scoppia la ${w.nome}: ${att.map((x) => s.nazioni[x].nome).join(', ')} contro ${dif.map((x) => s.nazioni[x].nome).join(', ')}.`, 'guerra', s.nazioni[dif[0]].capitale, [...att, ...dif]);
     }
   }
 }
@@ -245,22 +386,20 @@ export function checkPretenders(s: GameState) {
 // ——— Opinioni ———
 export function monthlyOpinion(s: GameState) {
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva) continue;
+    if (!active(n)) continue;
     for (const m of Object.values(s.nazioni)) {
-      if (m.id === n.id || !m.viva) continue;
+      if (m.id === n.id || !active(m)) continue;
       let base = n.cultura === m.cultura ? 10 : 0;
       if (n.alleati.includes(m.id)) base += 40;
       if (n.signore === m.id) base += 10;
       if (atWar(s, n.id, m.id)) base -= 60;
-      if (m.sovrano.tratti.includes('crudele')) base -= 10;
-      base += m.sovrano.dip * 2;
+      base += mv(m, 'diplomazia') + m.sovrano.dip * 2;
       const o = n.opinione[m.id] ?? 0;
       n.opinione[m.id] = clamp(o + (base - o) * 0.04, -100, 100);
     }
   }
 }
 
-// ——— Guerre ———
 export function hasClaim(s: GameState, a: string, b: string) {
   return Object.values(s.province).some((p) => p.owner === b && p.rivendicazioni.includes(a));
 }
@@ -421,7 +560,7 @@ export function evacuate(s: GameState) {
 // nazioni distrutte e capitali perdute
 export function checkCapitals(s: GameState) {
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.ribelle) continue;
+    if (!n.viva || n.ribelle || n.libera) continue;
     const provs = provincesOf(s, n.id);
     if (!provs.length) {
       n.viva = false;
@@ -508,7 +647,7 @@ export function annexVassal(s: GameState, a: string, v: string): string | null {
 // vassalli scontenti chiedono l'indipendenza
 export function monthlyVassals(s: GameState) {
   for (const v of Object.values(s.nazioni)) {
-    if (!v.viva || !v.signore || v.id === s.giocatore) continue;
+    if (!v.viva || !v.signore || v.id === s.giocatore || v.libera) continue;
     const lord = s.nazioni[v.signore];
     if (!lord?.viva) { v.signore = null; continue; }
     if (atWar(s, v.id, lord.id)) continue;
@@ -527,7 +666,7 @@ export function neighborsOf(s: GameState, id: string) {
     for (const n of landNeighbors(p.id)) { const o = s.province[n.to]?.owner; if (o && o !== id) out.add(o); }
     for (const sea of coastSeas(p.id)) for (const c of seaCoasts(sea)) { const o = s.province[c]?.owner; if (o && o !== id) out.add(o); }
   }
-  return [...out].filter((x) => s.nazioni[x]?.viva && !s.nazioni[x].ribelle);
+  return [...out].filter((x) => s.nazioni[x]?.viva && !s.nazioni[x].ribelle && !s.nazioni[x].libera);
 }
 
 export { budget, pick };

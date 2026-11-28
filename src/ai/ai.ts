@@ -7,7 +7,9 @@ import {
   aiAcceptsPeace, canDeclareWar, declareWar, demandVassal, hasClaim, leaveWar, makePeace, nationPower, neighborsOf, proposeAlliance,
   provincesOf, REBELS, sidePower, termsCost, warScore, type PeaceTerms,
 } from '../core/politics';
-import { atWar, composeArmy, enemiesOf, fortLevel, warsOf } from '../core/state';
+import { atWar, composeArmy, enemiesOf, fortLevel, FREE, warsOf } from '../core/state';
+import { appoint, councilCandidates } from '../core/politics';
+import { canColonize, colonize } from '../core/economy';
 import type { Army, GameEvent, GameState, Nation, War } from '../core/types';
 import { clamp, pick, rand, totalMen, totalShips } from '../core/util';
 
@@ -212,8 +214,27 @@ export function aiEconomy(s: GameState, nid: string) {
   const war = warsOf(s, nid).length > 0;
   n.tasse = n.stabilita < 35 ? 0 : n.oro < 0 ? 2 : n.stabilita > 70 && war ? 2 : 1;
   if (!n.ricerca) {
-    const av = availableTechs(n);
-    if (av.length) n.ricerca = av.sort((x, y) => x.costo - y.costo + (rand(s) - 0.5) * 80)[0].id;
+    const av = availableTechs(n, 'civile');
+    if (av.length) n.ricerca = av.sort((x, y) => x.tier - y.tier + (rand(s) - 0.5) * 1.5)[0].id;
+  }
+  if (!n.ricercaM) {
+    const av = availableTechs(n, 'militare');
+    if (av.length) n.ricercaM = av.sort((x, y) => x.tier - y.tier + (rand(s) - 0.5) * 1.5)[0].id;
+  }
+  n.quotaMil = war ? 0.6 : 0.4;
+  // consiglio: riempi i posti vacanti
+  if (n.oro > 80) {
+    const cand = councilCandidates(s, n);
+    for (const r of Object.keys(n.consiglio)) if (!n.consiglio[r] && rand(s) < 0.3) {
+      const best = cand[r].map((c, i) => [c.amm + c.dip + c.mil, i]).sort((a, b) => b[0] - a[0])[0];
+      if (best) appoint(s, nid, r, best[1]);
+      break;
+    }
+  }
+  // colonizzazione delle terre libere vicine
+  if (n.oro > 160 && !war && rand(s) < 0.12) {
+    const cands = provincesOf(s, nid).flatMap((p) => landNeighbors(p.id).map((x) => x.to)).filter((id) => s.province[id]?.owner === FREE && !canColonize(s, nid, id));
+    if (cands.length) colonize(s, nid, cands.sort((a, b) => s.province[b].pop - s.province[a].pop)[0]);
   }
   // generali senza armata
   const assigned = new Set(s.armate.filter((a) => a.owner === nid && a.generale).map((a) => a.generale!.id));
@@ -291,7 +312,7 @@ function aggressivita(n: Nation) {
 
 export function aiDiplomacy(s: GameState, nid: string, ask: (e: Omit<GameEvent, 'id'>) => void) {
   const n = s.nazioni[nid];
-  if (n.ribelle || !n.viva) return;
+  if (n.ribelle || !n.viva || n.libera) return;
   const wars = warsOf(s, nid);
   // pace
   for (const w of wars) aiPeace(s, w, nid, ask);
@@ -306,7 +327,8 @@ export function aiDiplomacy(s: GameState, nid: string, ask: (e: Omit<GameEvent, 
     }
   }
   // dichiarazioni di guerra
-  const recently = n.ultimaDichiarazione !== undefined && s.giorno - n.ultimaDichiarazione < 360 * 3;
+  // nei primi tempi nessuno dichiara guerre nuove (e il giocatore ha tre anni di respiro)
+  const recently = (n.ultimaDichiarazione !== undefined && s.giorno - n.ultimaDichiarazione < 360 * 3) || s.giorno < 360;
   if (!warsOf(s, nid).length && !recently && n.stabilita > 45 && n.oro > 0 && !n.signore) {
     const myP = sidePower(s, nid);
     const agg = aggressivita(n);
@@ -321,6 +343,7 @@ export function aiDiplomacy(s: GameState, nid: string, ask: (e: Omit<GameEvent, 
       if (c === s.giocatore) v *= 1.1;
       if (v > bv) { bv = v; best = c; }
     }
+    if (best && (best === s.giocatore || s.nazioni[best].signore === s.giocatore) && s.giorno < 360 * 3) best = null;
     if (best && rand(s) < agg * 0.08 * Math.min(3, bv / 2)) declareWar(s, nid, best);
   }
   // alleanze contro una minaccia

@@ -3,7 +3,7 @@ import { aiArmies, aiDiplomacy, aiEconomy } from '../ai/ai';
 import { dailyProduction, monthlyEconomy } from './economy';
 import { battleDay, cleanupArmies, dailyMorale, monthlyMilitary, moveArmies, seaInterception, sieges, startBattles } from './military';
 import {
-  applyElection, checkCapitals, checkPretenders, makePeace, monthlyDynasty, monthlyInternal, monthlyOpinion, monthlyVassals,
+  applyElection, checkCapitals, checkPretenders, makePeace, monthlyDynasty, monthlyInternal, monthlyOpinion, monthlyVassals, rulerDies, scheduledWars,
 } from './politics';
 import type { GameEvent, GameState, Persona } from './types';
 
@@ -28,10 +28,13 @@ export function tick(s: GameState) {
   dailyMorale(s);
   cleanupArmies(s);
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.id === s.giocatore) continue;
+    if (!n.viva || n.id === s.giocatore || n.libera) continue;
     if ((hash(n.id) + s.giorno) % 5 === 0) aiArmies(s, n.id);
   }
   checkPretenders(s);
+  scheduledWars(s, (e) => ask(s, e));
+  // sovrano caduto in battaglia
+  for (const n of Object.values(s.nazioni)) if (n.viva && n.sovrano.eta >= 200 && !n.libera) { n.sovrano.eta = 60; rulerDies(s, n, (e) => ask(s, e)); }
   if (s.giorno % 30 === 0) monthly(s);
 }
 
@@ -44,7 +47,7 @@ function monthly(s: GameState) {
   monthlyOpinion(s);
   monthlyVassals(s);
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.id === s.giocatore || n.ribelle) continue;
+    if (!n.viva || n.id === s.giocatore || n.ribelle || n.libera) continue;
     aiEconomy(s, n.id);
     aiDiplomacy(s, n.id, asker);
   }

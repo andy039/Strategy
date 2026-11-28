@@ -160,15 +160,67 @@ export const CULTURES: Record<string, CultureDef> = {
     nomiPersona: ['Areta', 'Obodas', 'Malico', 'Rabbel', 'Gindibu', 'Zabdiel', 'Imru'],
   },
 };
+
+const genericheNomi = (n: string[]) => n;
+const asiatica: Omit<CultureDef, 'nomiPersona'> = {
+  gruppo: 'cinese',
+  nomi: { pesante: 'Alabardieri', leggera: 'Fanteria leggera', tiratori: 'Balestrieri', cavalleria: 'Cavalleria', catafratti: 'Carri da guerra', macchine: 'Macchine d’assedio' },
+  mod: { tiratori: { tiro: 1.25, difesa: 0.65 }, pesante: { difesa: 1.2 } },
+  unita: ['pesante', 'leggera', 'tiratori', 'cavalleria', 'catafratti'],
+  modello: { pesante: 0.4, leggera: 0.15, tiratori: 0.3, cavalleria: 0.1, catafratti: 0.05 },
+  mobilitazione: 0.05,
+};
+const indiana: Omit<CultureDef, 'nomiPersona'> = {
+  gruppo: 'indiana',
+  nomi: { pesante: 'Fanteria con spadoni', leggera: 'Fanteria leggera', tiratori: 'Arcieri con arco lungo', cavalleria: 'Cavalleria', catafratti: 'Carri da guerra', elefanti: 'Elefanti da guerra' },
+  mod: { tiratori: { tiro: 1.15 }, elefanti: { urto: 2.9 } },
+  unita: ['pesante', 'leggera', 'tiratori', 'cavalleria', 'catafratti', 'elefanti'],
+  modello: { pesante: 0.3, leggera: 0.2, tiratori: 0.25, cavalleria: 0.1, catafratti: 0.05, elefanti: 0.1 },
+  mobilitazione: 0.035,
+};
+const tribaleGen: Omit<CultureDef, 'nomiPersona'> = {
+  gruppo: 'tribale',
+  nomi: { pesante: 'Guerrieri', leggera: 'Cacciatori armati', tiratori: 'Arcieri', cavalleria: 'Cavalieri' },
+  mod: { pesante: { urto: 0.95, difesa: 0.8 }, leggera: { urto: 0.75 } },
+  unita: ['pesante', 'leggera', 'tiratori'],
+  modello: { pesante: 0.35, leggera: 0.4, tiratori: 0.25 },
+  mobilitazione: 0.05,
+};
+Object.assign(CULTURES, {
+  cinese: { ...asiatica, nomiPersona: ['Bai Qi', 'Lian Po', 'Li Mu', 'Wang Jian', 'Meng Tian', 'Fan Ju', 'Lü Buwei', 'Zhao She', 'Tian Dan', 'Yue Yi', 'Han Fei', 'Li Si'] },
+  coreana: { ...asiatica, gruppo: 'coreana', nomi: { ...asiatica.nomi, tiratori: 'Arcieri', catafratti: 'Cavalleria corazzata' }, nomiPersona: ['Jun', 'Bu', 'Wiman', 'Seong', 'Gyeong', 'Yeong'] },
+  giapponese: { ...tribaleGen, gruppo: 'giapponese', nomi: { pesante: 'Guerrieri con spada', leggera: 'Lancieri', tiratori: 'Arcieri' }, nomiPersona: ['Suisei', 'Annei', 'Itoku', 'Kōshō', 'Takeru', 'Hiko'] },
+  tibetana: { ...asiatica, gruppo: 'tibetana', nomi: { pesante: 'Guerrieri di montagna', leggera: 'Montanari', tiratori: 'Arcieri', cavalleria: 'Cavalleria', catafratti: 'Cavalieri corazzati' }, mod: { leggera: { urto: 0.8 } }, nomiPersona: ['Ligmigya', 'Nyatri', 'Wuyi', 'Duotong', 'Zhuang Qiao', 'Drigum'] },
+  austroasiatica: { ...tribaleGen, gruppo: 'austroasiatica', nomi: { pesante: 'Guerrieri con asce di bronzo', leggera: 'Fanteria della giungla', tiratori: 'Balestrieri', cavalleria: 'Cavalieri', elefanti: 'Elefanti da guerra' }, unita: ['pesante', 'leggera', 'tiratori', 'elefanti'], modello: { pesante: 0.3, leggera: 0.4, tiratori: 0.25, elefanti: 0.05 }, nomiPersona: ['Thục Phán', 'Lạc Long', 'Hùng', 'Wuzhu', 'Zhao Tuo', 'Tissa'] },
+  austronesiana: { ...tribaleGen, gruppo: 'austronesiana', nomiPersona: ['Lapulapu', 'Maui', 'Tangaroa', 'Rangi', 'Datu'] },
+  indiana: { ...indiana, nomiPersona: ['Ashoka', 'Bindusara', 'Chandragupta', 'Dasharatha', 'Samprati', 'Kunala', 'Mahendra', 'Tissa', 'Pushyamitra', 'Kautilya'] },
+  dravidica: { ...indiana, gruppo: 'dravidica', nomiPersona: ['Karikala', 'Nedunjeliyan', 'Elara', 'Udiyan', 'Senguttuvan', 'Ilamchetchenni'] },
+  sudarabica: { ...orientale, gruppo: 'sudarabica', nomi: { pesante: 'Fanteria sabea', leggera: 'Predoni', tiratori: 'Arcieri', cavalleria: 'Cammellieri' }, nomiPersona: ['Karib’il', 'Yada’il', 'Sumhu’alay', 'Yatha’amar', 'Shahr'] },
+  kushita: { ...libica, gruppo: 'kushita', nomi: { pesante: 'Fanteria kushita', leggera: 'Schermagliatori', tiratori: 'Arcieri nubiani', cavalleria: 'Cavalleria', elefanti: 'Elefanti africani' }, mod: { tiratori: { tiro: 1.3 } }, unita: ['pesante', 'leggera', 'tiratori', 'cavalleria', 'elefanti'], modello: { pesante: 0.25, leggera: 0.25, tiratori: 0.35, cavalleria: 0.1, elefanti: 0.05 }, nomiPersona: ['Arakamani', 'Amanislo', 'Arnekhamani', 'Arqamani', 'Tabirqo'] },
+  etiope: { ...libica, gruppo: 'etiope', nomi: { pesante: 'Fanteria con scudo', leggera: 'Lancieri', tiratori: 'Arcieri', cavalleria: 'Cavalleria' }, nomiPersona: ['Wa’ran', 'Ezana', 'Gadarat', 'Zoskales', 'Ella'] },
+  bantu: { ...tribaleGen, gruppo: 'bantu', nomi: { pesante: 'Guerrieri con lancia', leggera: 'Schermagliatori', tiratori: 'Arcieri' }, nomiPersona: ['Kaya', 'Ade', 'Obi', 'Nok', 'Mansa', 'Sundi'] },
+  germanica: { ...celtica, gruppo: 'germanica', nomi: { pesante: 'Guerrieri germani', leggera: 'Frameati', tiratori: 'Giavellottisti', cavalleria: 'Cavalleria germanica' }, mod: { pesante: { urto: 1.2, difesa: 0.85, morale: 1.1 } }, nomiPersona: ['Ariovisto', 'Boiorige', 'Teutobod', 'Hermund', 'Segimer', 'Yngve', 'Odoacre'] },
+  baltica: { ...tribaleGen, gruppo: 'baltica', nomiPersona: ['Gediminas', 'Vytenis', 'Algis', 'Dovas'] },
+  finnica: { ...tribaleGen, gruppo: 'finnica', nomiPersona: ['Väinö', 'Ilmari', 'Kalev', 'Lemmin'] },
+  siberiana: { ...nomade, gruppo: 'siberiana', nomiPersona: ['Arig', 'Toyon', 'Khan Tengri', 'Ulgen'] },
+  artica: { ...tribaleGen, gruppo: 'artica', nomiPersona: ['Aput', 'Nanuq', 'Siku', 'Taqqiq'] },
+  amerindiana: { ...tribaleGen, gruppo: 'amerindiana', nomiPersona: ['Grande Alce', 'Lupo Grigio', 'Aquila Rossa', 'Orso Nero', 'Nuvola'] },
+  mesoamericana: { ...tribaleGen, gruppo: 'mesoamericana', nomi: { pesante: 'Guerrieri con macuahuitl', leggera: 'Frombolieri', tiratori: 'Lanciatori di atlatl' }, mod: { pesante: { urto: 1.0, difesa: 0.9 } }, nomiPersona: ['K’uhul Kan', 'Ajaw Ixim', 'Coqui Bezelao', 'Balam', 'Chak', 'Itzam'] },
+  andina: { ...tribaleGen, gruppo: 'andina', nomi: { pesante: 'Guerrieri con mazza', leggera: 'Frombolieri andini', tiratori: 'Frombolieri' }, nomiPersona: ['Mallku', 'Wari', 'Inti', 'Kuntur', 'Amaru'] },
+  amazzonica: { ...tribaleGen, gruppo: 'amazzonica', nomiPersona: ['Arapuá', 'Tupã', 'Jaci', 'Raoni'] },
+  aborigena: { ...tribaleGen, gruppo: 'aborigena', nomiPersona: ['Bunjil', 'Yarra', 'Wirra', 'Kulin'] },
+});
+void genericheNomi;
+
 // Nazioni con accesso agli elefanti da guerra all'inizio.
-export const ELEPHANT_NATIONS = ['cartagine', 'egitto', 'seleucidi', 'epiro'];
+export const ELEPHANT_NATIONS = ['cartagine', 'egitto', 'seleucidi', 'epiro', 'maurya', 'kalinga', 'chola', 'pandya', 'chera', 'anuradhapura', 'mon'];
 
 export function cultureOf(c: string): CultureDef {
   return CULTURES[c] ?? CULTURES.greca;
 }
 
 // ——— Terreni ———
-export type Terreno = 'pianura' | 'colline' | 'montagna' | 'foresta' | 'deserto' | 'palude';
+export type Terreno = 'pianura' | 'colline' | 'montagna' | 'foresta' | 'deserto' | 'palude' | 'giungla' | 'tundra';
 export interface TerrainDef {
   nome: string; fronte: number; movimento: number; difesa: number; rifornimento: number;
   mod: Partial<Record<UnitType, number>>;
@@ -179,12 +231,14 @@ export const TERRAIN: Record<Terreno, TerrainDef> = {
   montagna: { nome: 'Montagna', fronte: 10000, movimento: 0.55, difesa: 0.35, rifornimento: 0.55, mod: { cavalleria: 0.55, catafratti: 0.45, elefanti: 0.4, leggera: 1.3, pesante: 0.85, tiratori: 1.1 } },
   foresta: { nome: 'Foresta', fronte: 14000, movimento: 0.7, difesa: 0.15, rifornimento: 0.8, mod: { cavalleria: 0.65, catafratti: 0.55, elefanti: 0.5, leggera: 1.25, tiratori: 0.8 } },
   deserto: { nome: 'Deserto', fronte: 26000, movimento: 0.65, difesa: 0, rifornimento: 0.35, mod: { cavalleria: 1.15, catafratti: 0.9, pesante: 0.9 } },
+  giungla: { nome: 'Giungla', fronte: 10000, movimento: 0.5, difesa: 0.2, rifornimento: 0.6, mod: { cavalleria: 0.5, catafratti: 0.4, leggera: 1.3, tiratori: 0.8, pesante: 0.85 } },
+  tundra: { nome: 'Tundra', fronte: 22000, movimento: 0.6, difesa: 0.05, rifornimento: 0.3, mod: {} },
   palude: { nome: 'Palude', fronte: 12000, movimento: 0.6, difesa: 0.2, rifornimento: 0.7, mod: { cavalleria: 0.6, catafratti: 0.5, elefanti: 0.5, pesante: 0.85 } },
 };
 
 // ——— Edifici ———
-export type Edificio = 'fattorie' | 'mercato' | 'porto' | 'caserma' | 'tempio' | 'biblioteca' | 'mura';
-export const EDIFICI: Record<Edificio, { nome: string; costo: number; giorni: number; max: number; descr: string }> = {
+export type Edificio = 'fattorie' | 'mercato' | 'porto' | 'caserma' | 'tempio' | 'biblioteca' | 'mura' | 'acquedotto' | 'foro' | 'fucine' | 'granaio';
+export const EDIFICI: Record<Edificio, { nome: string; costo: number; giorni: number; max: number; descr: string; req?: string }> = {
   fattorie: { nome: 'Fattorie', costo: 60, giorni: 120, max: 3, descr: '+crescita e +popolazione massima' },
   mercato: { nome: 'Mercato', costo: 80, giorni: 150, max: 3, descr: '+15% tasse della provincia' },
   porto: { nome: 'Porto', costo: 90, giorni: 180, max: 2, descr: '+commercio, permette di costruire flotte' },
@@ -192,6 +246,10 @@ export const EDIFICI: Record<Edificio, { nome: string; costo: number; giorni: nu
   tempio: { nome: 'Tempio', costo: 60, giorni: 150, max: 2, descr: '−8 malcontento' },
   biblioteca: { nome: 'Biblioteca', costo: 110, giorni: 200, max: 2, descr: '+3 sapere al mese' },
   mura: { nome: 'Mura', costo: 100, giorni: 240, max: 3, descr: '+1 livello di fortificazione' },
+  acquedotto: { nome: 'Acquedotto', costo: 140, giorni: 300, max: 2, descr: '+20% popolazione massima, +crescita', req: 'acquedotti' },
+  foro: { nome: 'Foro', costo: 120, giorni: 240, max: 1, descr: '−6 malcontento, +5% tasse', req: 'diritto' },
+  fucine: { nome: 'Fucine', costo: 90, giorni: 180, max: 2, descr: '+50% produzione di ferro e +ferro anche senza miniere', req: 'ferro' },
+  granaio: { nome: 'Granaio', costo: 70, giorni: 150, max: 2, descr: '+25% grano, +30% rifornimento, protegge dalle carestie', req: 'rotazione' },
 };
 export const EDIFICI_LIST = Object.keys(EDIFICI) as Edificio[];
 
@@ -201,30 +259,6 @@ export const SHIPS: Record<ShipType, { nome: string; forza: number; costo: numbe
   triremi: { nome: 'Triremi', forza: 1, costo: 3, mantenimento: 0.15, velocita: 70 },
   quinqueremi: { nome: 'Quinqueremi', forza: 1.9, costo: 6, mantenimento: 0.25, velocita: 60 },
 };
-
-// ——— Tecnologie (Antichità) ———
-export interface TechDef { id: string; nome: string; costo: number; req: string[]; descr: string }
-export const TECHS: TechDef[] = [
-  { id: 'monetazione', nome: 'Monetazione', costo: 80, req: [], descr: '+10% entrate fiscali' },
-  { id: 'irrigazione', nome: 'Agricoltura irrigua', costo: 90, req: [], descr: '+30% crescita della popolazione' },
-  { id: 'filosofia', nome: 'Filosofia', costo: 110, req: [], descr: '+20% sapere' },
-  { id: 'assedio', nome: 'Ingegneria d’assedio', costo: 120, req: [], descr: 'Sblocca le macchine d’assedio, +30% velocità d’assedio' },
-  { id: 'quinquereme', nome: 'Quinquereme', costo: 110, req: [], descr: 'Sblocca le quinqueremi' },
-  { id: 'fortificazioni', nome: 'Fortificazioni', costo: 120, req: [], descr: '+40% resistenza delle guarnigioni' },
-  { id: 'strade', nome: 'Strade lastricate', costo: 130, req: ['monetazione'], descr: '+20% velocità nel proprio territorio' },
-  { id: 'manipolo', nome: 'Tattiche manipolari', costo: 150, req: [], descr: '+10% morale della fanteria, −50% penalità del terreno per la fanteria pesante' },
-  { id: 'cavalleria_pesante', nome: 'Cavalleria corazzata', costo: 150, req: [], descr: 'Sblocca la cavalleria pesante, +10% urto della cavalleria' },
-  { id: 'corvo', nome: 'Corvo d’abbordaggio', costo: 140, req: ['quinquereme'], descr: '+35% forza nelle battaglie navali' },
-  { id: 'diritto', nome: 'Diritto', costo: 160, req: ['filosofia'], descr: '+6 stabilità, −5 malcontento' },
-  { id: 'logistica', nome: 'Logistica', costo: 150, req: ['strade'], descr: '+40% limite di rifornimento' },
-  { id: 'elefanti', nome: 'Elefanti da guerra', costo: 170, req: ['cavalleria_pesante'], descr: 'Sblocca gli elefanti da guerra' },
-  { id: 'architettura', nome: 'Architettura', costo: 160, req: ['monetazione'], descr: '−25% costo e tempo degli edifici' },
-  { id: 'acciaio', nome: 'Acciaio temprato', costo: 220, req: ['manipolo'], descr: '+12% urto e difesa della fanteria' },
-  { id: 'amministrazione', nome: 'Amministrazione provinciale', costo: 240, req: ['diritto'], descr: '−50% malcontento delle culture straniere' },
-  { id: 'scienza', nome: 'Scienza alessandrina', costo: 260, req: ['filosofia', 'architettura'], descr: '+25% sapere, +1 livello massimo di biblioteca' },
-  { id: 'leva', nome: 'Leva professionale', costo: 260, req: ['acciaio', 'logistica'], descr: '+25% manodopera, +10% morale' },
-];
-export const TECH: Record<string, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t]));
 
 // ——— Tattiche ———
 export type Tattica = 'assalto' | 'difesa' | 'accerchiamento' | 'finta' | 'schermaglia';
