@@ -4,7 +4,7 @@ import { cultureOf } from './defs';
 import { landNeighbors, coastSeas, seaCoasts } from './map';
 import { log } from './log';
 import { armyStrength, canEnter, sameSide } from './military';
-import { mv } from './mods';
+import { bumpMods, mv } from './mods';
 import { addAlliance, atWar, breakAlliance, composeArmy, emptyBeni, enemiesOf, makeGenerale, makePersona, newArmy, warsOf } from './state';
 import type { GameEvent, GameState, Nation, Persona, Province, War } from './types';
 import { clamp, pick, rand, romanNumeral } from './util';
@@ -268,6 +268,7 @@ export function reformGovernment(s: GameState, nid: string, gov: string, ask: As
   n.stabilita = clamp(n.stabilita - 20, 0, 100);
   n.riformaDa = s.giorno;
   n.governo = gov;
+  bumpMods();
   if (g.succ === 'ereditaria' && was?.succ !== 'ereditaria') { n.dinastia = `Casa di ${n.sovrano.nome.split(' ')[0]}`; n.elezione = undefined; }
   if (g.succ === 'elettiva') { n.elezione = s.giorno + (g.mandato ?? 360); n.erede = null; }
   if (g.succ === 'vita') { n.elezione = undefined; n.erede = null; }
@@ -288,6 +289,7 @@ export function changeLaw(s: GameState, nid: string, cat: string, opt: string) {
   const n = s.nazioni[nid];
   if (!LEGGI[cat]?.opzioni[opt] || n.leggi[cat] === opt) return 'Opzione non valida';
   n.leggi[cat] = opt; n.leggiDa[cat] = s.giorno;
+  bumpMods();
   n.stabilita = clamp(n.stabilita - 5, 0, 100);
   return null;
 }
@@ -307,6 +309,7 @@ export function appoint(s: GameState, nid: string, ruolo: string, idx: number) {
   if (n.oro < cost) return `Servono ${cost} talenti`;
   n.oro -= cost;
   n.consiglio[ruolo] = c;
+  bumpMods();
   n.candidati!.per[ruolo] = n.candidati!.per[ruolo].filter((x) => x !== c);
   return null;
 }
@@ -315,6 +318,7 @@ export function dismiss(s: GameState, nid: string, ruolo: string) {
   const c = n.consiglio[ruolo];
   if (!c) return null;
   n.consiglio[ruolo] = null;
+  bumpMods();
   if (c.tratti.includes('ambizioso')) n.stabilita = clamp(n.stabilita - 5, 0, 100);
   return null;
 }
@@ -385,15 +389,24 @@ export function scheduledWars(s: GameState, ask: Ask) {
 
 // ——— Opinioni ———
 export function monthlyOpinion(s: GameState) {
-  for (const n of Object.values(s.nazioni)) {
-    if (!active(n)) continue;
-    for (const m of Object.values(s.nazioni)) {
-      if (m.id === n.id || !active(m)) continue;
+  const nations = Object.values(s.nazioni).filter(active);
+  const enemies = new Map<string, Set<string>>();
+  for (const w of s.guerre) {
+    for (const a of w.att) for (const d of w.dif) {
+      (enemies.get(a) ?? enemies.set(a, new Set()).get(a)!).add(d);
+      (enemies.get(d) ?? enemies.set(d, new Set()).get(d)!).add(a);
+    }
+  }
+  const charm = new Map(nations.map((m) => [m.id, mv(m, 'diplomazia') + m.sovrano.dip * 2]));
+  for (const n of nations) {
+    const en = enemies.get(n.id);
+    for (const m of nations) {
+      if (m.id === n.id) continue;
       let base = n.cultura === m.cultura ? 10 : 0;
       if (n.alleati.includes(m.id)) base += 40;
       if (n.signore === m.id) base += 10;
-      if (atWar(s, n.id, m.id)) base -= 60;
-      base += mv(m, 'diplomazia') + m.sovrano.dip * 2;
+      if (en?.has(m.id)) base -= 60;
+      base += charm.get(m.id)!;
       const o = n.opinione[m.id] ?? 0;
       n.opinione[m.id] = clamp(o + (base - o) * 0.04, -100, 100);
     }

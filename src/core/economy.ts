@@ -3,6 +3,7 @@ import { BENI, BENI_EDIFICI, BENI_LIST, BENI_UNITA, TECH, TECHS, techCost, type 
 import { cultureOf, EDIFICI, SHIPS, UNITS, type Edificio, type ShipType, type UnitType } from './defs';
 import { coastSeas, landNeighbors, seaCoasts } from './map';
 import { log } from './log';
+import { index } from './index';
 import { hasUnlock, mv } from './mods';
 import { FREE, manpowerMax, newArmy, newFleet } from './state';
 import type { GameState, Nation, Province, Ships, Units } from './types';
@@ -55,10 +56,9 @@ export function budget(s: GameState, id: string) {
   const n = s.nazioni[id];
   const m = nationMods(n);
   let tasse = 0, commercio = 0, sapere = 0, occupazione = 0;
-  for (const p of Object.values(s.province)) {
-    if (p.owner === id) { tasse += provinceTax(s, p) * m.tasse; commercio += provinceTrade(s, p) * m.commercio; if (p.controller === id) sapere += provinceKnowledge(p); }
-    else if (p.controller === id && p.owner !== id) occupazione += p.pop * 0.012;
-  }
+  const ix = index(s);
+  for (const p of ix.owner.get(id) ?? []) { tasse += provinceTax(s, p) * m.tasse; commercio += provinceTrade(s, p) * m.commercio; if (p.controller === id) sapere += provinceKnowledge(p); }
+  for (const p of ix.ctrl.get(id) ?? []) occupazione += p.pop * 0.012;
   sapere *= m.sapere;
   let tributiIn = 0, tributiOut = 0;
   const lordo = tasse + commercio;
@@ -66,8 +66,7 @@ export function budget(s: GameState, id: string) {
   for (const v of Object.values(s.nazioni)) if (v.signore === id && v.viva) tributiIn += (v.bilancio?.entrate ?? 0) * 0.2;
   let eserciti = 0, flotte = 0;
   const mant = Math.max(0.3, 1 + mv(n, 'mantenimento'));
-  for (const a of s.armate) {
-    if (a.owner !== id) continue;
+  for (const a of ix.army.get(id) ?? []) {
     for (const [t, k] of Object.entries(a.units)) eserciti += ((k ?? 0) / 1000) * UNITS[t as UnitType].mantenimento * mant;
     for (const [t, k] of Object.entries(a.ships)) flotte += (k ?? 0) * SHIPS[t as ShipType].mantenimento;
   }
@@ -84,13 +83,13 @@ export function goodsFlow(s: GameState, n: Nation) {
   const prod = Object.fromEntries(BENI_LIST.map((b) => [b, 0])) as Record<Bene, number>;
   const cons = Object.fromEntries(BENI_LIST.map((b) => [b, 0])) as Record<Bene, number>;
   let pop = 0;
-  for (const p of Object.values(s.province)) {
-    if (p.owner !== n.id) continue;
+  const ix = index(s);
+  for (const p of ix.owner.get(n.id) ?? []) {
     pop += p.pop;
     for (const [b, v] of Object.entries(provinceGoods(s, p))) prod[b as Bene] += v ?? 0;
   }
   let men = 0, horses = 0;
-  for (const a of s.armate) if (a.owner === n.id && a.kind === 'terra') { men += totalMen(a.units); horses += (a.units.cavalleria ?? 0) + (a.units.catafratti ?? 0); }
+  for (const a of ix.army.get(n.id) ?? []) if (a.kind === 'terra') { men += totalMen(a.units); horses += (a.units.cavalleria ?? 0) + (a.units.catafratti ?? 0); }
   cons.grano = pop * 0.022 + men * 0.0006;
   cons.bestiame = horses * 0.0004;
   cons.lusso = pop * 0.002;
@@ -100,7 +99,8 @@ export function goodsFlow(s: GameState, n: Nation) {
 function monthlyGoods(s: GameState, n: Nation) {
   const { prod, cons } = goodsFlow(s, n);
   const trade = n.leggi?.commercio === 'libero' ? 1.15 : n.leggi?.commercio === 'protezionismo' ? 0.85 : 1;
-  const coastal = Object.values(s.province).some((p) => p.owner === n.id && p.costiera);
+  const mine = index(s).owner.get(n.id) ?? [];
+  const coastal = mine.some((p) => p.costiera);
   const flussi = {} as Record<Bene, { prod: number; cons: number; scambio: number }>;
   for (const b of BENI_LIST) {
     let stock = (n.beni[b] ?? 0) + prod[b] - cons[b];
@@ -116,8 +116,8 @@ function monthlyGoods(s: GameState, n: Nation) {
     }
     if (b === 'grano' && stock < 0) {
       // carestia
-      const granai = Object.values(s.province).some((p) => p.owner === n.id && (p.edifici.granaio ?? 0) > 0);
-      for (const p of Object.values(s.province)) if (p.owner === n.id) { p.pop *= granai ? 0.998 : 0.995; p.malcontento = clamp(p.malcontento + 2, 0, 100); }
+      const granai = mine.some((p) => (p.edifici.granaio ?? 0) > 0);
+      for (const p of mine) { p.pop *= granai ? 0.998 : 0.995; p.malcontento = clamp(p.malcontento + 2, 0, 100); }
       n.stabilita = clamp(n.stabilita - 1, 0, 100);
       if (n.id === s.giocatore && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Carestia! Il grano non basta a sfamare il popolo e le truppe.', 'economia', undefined, [n.id]);
     }

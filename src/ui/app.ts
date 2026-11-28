@@ -1,7 +1,7 @@
 import { bestDemand, describeTerms } from '../ai/ai';
 import { EDIFICI, EDIFICI_LIST, SHIPS, TATTICHE, TERRAIN, TRATTI, UNITS, type Edificio, type ShipType, type Tattica, type UnitType } from '../core/defs';
 import { BENI, BENI_LIST, ERE, FOCUS, GOVERNI, LEGGI, RUOLI, TECH, TECHS, describeMods, techCost, tierEra, type Bene } from '../core/content';
-import { unlockedTactics } from '../core/mods';
+import { bumpMods, unlockedTactics } from '../core/mods';
 import {
   budget, buildShips, buildingCost, buildingMax, canBuild, canBuildShips, canRecruit, provinceKnowledge, provinceTax, provinceTrade, recruit, recruitCost, recruitableUnits, startBuilding,
 } from '../core/economy';
@@ -63,6 +63,7 @@ export class App {
   private hintEl: HTMLElement | null = null;
   private inPanel = false;
   private lastPanelKey = '';
+  private lastPanelDay = -1;
   private treeEl: HTMLElement | null = null;
   private treeRamo: 'civile' | 'militare' = 'civile';
   private lastLog: unknown = null;
@@ -227,7 +228,8 @@ export class App {
   renderPanel(force = false) {
     if (!this.panel) return;
     const now = performance.now();
-    if (!force && (this.inPanel || now - this.lastPanelRender < 400)) return;
+    if (!force && (this.inPanel || now - this.lastPanelRender < 900 || this.lastPanelDay === this.s.giorno)) return;
+    this.lastPanelDay = this.s.giorno;
     this.lastPanelRender = now;
     let content: { head: HTMLElement; body: HTMLElement } | null = null;
     const p = this.panel;
@@ -266,6 +268,7 @@ export class App {
   }
   private act(fn: () => string | null | boolean | void, okMsg?: string) {
     const r = fn();
+    bumpMods();
     if (typeof r === 'string') this.flash(r, false);
     else if (r === false) this.flash('Proposta respinta.', false);
     else if (okMsg) this.flash(okMsg, true);
@@ -578,17 +581,16 @@ export class App {
   private diploPanel() {
     const s = this.s, me = this.me;
     const nbs = new Set(neighborsOf(s, me.id));
-    const nations = Object.values(s.nazioni).filter((n) => n.viva && !n.ribelle && n.id !== me.id).sort((a, b) => {
-      const ra = (atWar(s, me.id, a.id) ? 0 : sameSide(s, me.id, a.id) ? 1 : nbs.has(a.id) ? 2 : 3);
-      const rb = (atWar(s, me.id, b.id) ? 0 : sameSide(s, me.id, b.id) ? 1 : nbs.has(b.id) ? 2 : 3);
-      return ra - rb || nationPower(s, b.id) - nationPower(s, a.id);
-    });
+    const pw = new Map<string, number>();
+    const power = (id: string) => pw.get(id) ?? pw.set(id, nationPower(s, id)).get(id)!;
+    const rank = (id: string) => (atWar(s, me.id, id) ? 0 : sameSide(s, me.id, id) ? 1 : nbs.has(id) ? 2 : 3);
+    const nations = Object.values(s.nazioni).filter((n) => n.viva && !n.ribelle && !n.libera && n.id !== me.id).sort((a, b) => rank(a.id) - rank(b.id) || power(b.id) - power(a.id));
     const body = h('div', { class: 'panel-body' });
-    const myP = nationPower(s, me.id);
+    const myP = power(me.id);
     for (const n of nations) {
       const war = atWar(s, me.id, n.id), ally = me.alleati.includes(n.id), vas = n.signore === me.id, lord = me.signore === n.id;
       const truce = (me.tregue[n.id] ?? 0) > s.giorno;
-      const ratio = nationPower(s, n.id) / Math.max(1, myP);
+      const ratio = power(n.id) / Math.max(1, myP);
       const open = this.diploSel === n.id;
       const row = h('div', { class: 'row click', onclick: () => { this.diploSel = open ? null : n.id; this.peaceDraft = null; this.renderPanel(true); } },
         h('div', { style: `width:10px;height:28px;border-radius:3px;background:${n.colore};flex:none` }),
@@ -730,7 +732,7 @@ export class App {
         class: `tnode ${done ? 'done' : avail ? 'avail' : 'locked'} ${active ? 'active' : ''}`,
         style: `left:${x}px;top:${y}px;width:${CW}px;height:${CH}px`,
         title: eff.join('\n'),
-        onclick: () => { if (!avail) return; if (ramo === 'civile') me.ricerca = t.id; else me.ricercaM = t.id; this.renderTree(); this.renderTop(); this.renderSide(); },
+        onclick: () => { if (!avail) return; bumpMods(); if (ramo === 'civile') me.ricerca = t.id; else me.ricercaM = t.id; this.renderTree(); this.renderTop(); this.renderSide(); },
       }, h('div', { class: 'tn' }, t.nome), h('div', { class: 'te' }, eff.slice(0, 2).join(' · ')),
         h('div', { class: 'tc' }, done ? 'Scoperta' : `${techCost(t)} sapere`),
         active ? h('div', { class: 'tp' }, h('i', { style: `width:${Math.min(100, (prog / techCost(t)) * 100)}%` })) : null);

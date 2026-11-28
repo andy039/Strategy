@@ -6,6 +6,7 @@ import { MAP, MS, terrainOf } from './map';
 import type { Army, GameState, Generale, Nation, Persona, Province, Ships, Units } from './types';
 import { clamp, pick, rand } from './util';
 import { mv } from './mods';
+import { index } from './index';
 
 export function makePersona(s: GameState, cultura: string, eta: number, tratti: string[] = [], nome?: string): Persona {
   const r = () => Math.floor(rand(s) * 4) + 1;
@@ -288,8 +289,7 @@ export function fortLevel(_s: GameState, p: Province) {
 export function manpowerMax(s: GameState, id: string) {
   const n = s.nazioni[id];
   let tot = 0;
-  for (const p of Object.values(s.province)) {
-    if (p.owner !== id) continue;
+  for (const p of index(s).owner.get(id) ?? []) {
     const mob = cultureOf(p.cultura).mobilitazione * (p.cultura === n.cultura ? 1 : 0.6);
     tot += p.pop * 1000 * mob * (1 + 0.2 * (p.edifici.caserma ?? 0)) * (p.focus === 'leva' ? 1.4 : 1);
   }

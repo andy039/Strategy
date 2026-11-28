@@ -6,6 +6,7 @@ import {
   applyElection, checkCapitals, checkPretenders, makePeace, monthlyDynasty, monthlyInternal, monthlyOpinion, monthlyVassals, rulerDies, scheduledWars,
 } from './politics';
 import type { GameEvent, GameState, Persona } from './types';
+import { bumpMods } from './mods';
 
 function hash(id: string) {
   let h = 0;
@@ -19,6 +20,7 @@ export function ask(s: GameState, e: Omit<GameEvent, 'id'>) {
 
 export function tick(s: GameState) {
   s.giorno++;
+  bumpMods();
   moveArmies(s);
   seaInterception(s);
   startBattles(s);
@@ -30,6 +32,11 @@ export function tick(s: GameState) {
   for (const n of Object.values(s.nazioni)) {
     if (!n.viva || n.id === s.giocatore || n.libera) continue;
     if ((hash(n.id) + s.giorno) % 5 === 0) aiArmies(s, n.id);
+  }
+  // le decisioni mensili dell'IA sono distribuite sui 30 giorni (niente picchi di calcolo)
+  for (const n of Object.values(s.nazioni)) {
+    if (!n.viva || n.id === s.giocatore || n.ribelle || n.libera) continue;
+    if ((hash(n.id) + s.giorno) % 30 === 0) { aiEconomy(s, n.id); aiDiplomacy(s, n.id, (e) => ask(s, e)); }
   }
   checkPretenders(s);
   scheduledWars(s, (e) => ask(s, e));
@@ -46,11 +53,6 @@ function monthly(s: GameState) {
   monthlyDynasty(s, asker);
   monthlyOpinion(s);
   monthlyVassals(s);
-  for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.id === s.giocatore || n.ribelle || n.libera) continue;
-    aiEconomy(s, n.id);
-    aiDiplomacy(s, n.id, asker);
-  }
   checkCapitals(s);
   // guerre vuote
   s.guerre = s.guerre.filter((w) => w.att.some((x) => s.nazioni[x]?.viva) && w.dif.some((x) => s.nazioni[x]?.viva));

@@ -3,7 +3,10 @@ import { addMods, BASE_TACTICS, councilMods, GOVERNI, LEGGI, TECH, type Mods } f
 import type { Tattica, UnitType } from './defs';
 import type { Nation } from './types';
 
-const cache = new WeakMap<Nation, { key: string; mods: Mods }>();
+const cache = new WeakMap<Nation, { key: string; mods: Mods; epoch: number }>();
+// i modificatori si ricalcolano al massimo una volta per "epoca" (un giorno di gioco o un'azione del giocatore)
+let epoch = 0;
+export function bumpMods() { epoch++; }
 
 function keyOf(n: Nation) {
   const c = Object.entries(n.consiglio ?? {}).map(([k, p]) => `${k}:${p ? p.nome + p.amm + p.dip + p.mil : '-'}`).join(',');
@@ -11,9 +14,10 @@ function keyOf(n: Nation) {
 }
 
 export function nmods(n: Nation): Mods {
-  const key = keyOf(n);
   const c = cache.get(n);
-  if (c && c.key === key) return c.mods;
+  if (c && c.epoch === epoch) return c.mods;
+  const key = keyOf(n);
+  if (c && c.key === key) { c.epoch = epoch; return c.mods; }
   const m: Mods = {};
   for (const t of n.tech) if (TECH[t]) addMods(m, TECH[t].eff);
   addMods(m, GOVERNI[n.governo]?.mods ?? {});
@@ -32,7 +36,7 @@ export function nmods(n: Nation): Mods {
   if (tr.includes('pio')) addMods(m, { malcontento: -5 });
   if (tr.includes('crudele')) addMods(m, { malcontento: -5, diplomazia: -10 });
   addMods(m, { tasse: 0.03 * n.sovrano.amm });
-  cache.set(n, { key, mods: m });
+  cache.set(n, { key, mods: m, epoch });
   return m;
 }
 export const mv = (n: Nation | undefined, k: Exclude<keyof Mods, 'urto' | 'difesa' | 'tiro'>) => (n ? (nmods(n)[k] as number | undefined) ?? 0 : 0);

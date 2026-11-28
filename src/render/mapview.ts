@@ -21,14 +21,26 @@ const BENE_COL: Record<string, string> = { grano: '#e3c55a', bestiame: '#b5834f'
 
 export type MapMode = 'politico' | 'diplomatico' | 'malcontento' | 'beni';
 interface Badge { id: number; x: number; y: number; w: number; h: number }
+interface Feat { bb: number[]; path: Path2D; r?: number }
 interface Phys {
-  land: Path2D; lakes: Path2D; glaciers: Path2D; deserts: Path2D;
-  rivers: { r: number; path: Path2D }[];
+  land: Feat[]; lakes: Feat[]; glaciers: Feat[]; deserts: Feat[]; rivers: Feat[];
   lods: { f: number; chunks: { x: number; y: number; w: number; h: number; b: [number, number[][]][]; paths?: Map<number, Path2D> }[] }[];
   peaks: number[][];
 }
 
 const W = MAP.width, H = MAP.height;
+const TILE = 512, MAX_TILES = 40;
+const SEA_COL: Record<number, string> = { [-150]: '#86bcd8', [-1000]: '#649fc8', [-3000]: '#4c86b5' };
+const LAND_COL: Record<number, [string, string]> = {
+  200: ['#cdd5a0', '#a9b483'], 500: ['#d8cf9c', '#b3a77a'], 1000: ['#ceb48a', '#a68d68'],
+  1800: ['#b9987a', '#8f735b'], 2800: ['#a9917f', '#7f6b5d'], 4000: ['#ece9e4', '#b8b2ab'],
+};
+function biome(g: CanvasRenderingContext2D) {
+  const grad = g.createLinearGradient(0, latY(72), 0, latY(-50));
+  const stops: [number, string][] = [[72, '#d9ddd6'], [64, '#a7b79a'], [56, '#8fae7b'], [46, '#a3bf7f'], [36, '#c3c88f'], [26, '#d4cf98'], [14, '#a9c07c'], [4, '#6fa266'], [-8, '#78a86a'], [-22, '#b9c084'], [-34, '#a7bd84'], [-50, '#97ad8a']];
+  for (const [lat, col] of stops) grad.addColorStop(Math.min(1, Math.max(0, (latY(lat) - latY(72)) / (latY(-50) - latY(72)))), col);
+  return grad;
+}
 
 export class MapView {
   canvas: HTMLCanvasElement;
@@ -46,17 +58,17 @@ export class MapView {
   private physLoading = false;
   private provPath = new Map<string, Path2D>();
   private seaPath = new Map<string, Path2D>();
-  private innerBorders = new Path2D();
-  private freeBorders = new Path2D();
-  private nationBorders = new Path2D();
-  private coast = new Path2D();
   private sig = '';
   private nationLabels: { nome: string; x: number; y: number; size: number; ang: number }[] = [];
   private patterns = new Map<string, CanvasPattern>();
-  private fillCanvas = document.createElement('canvas');
-  private fillSig = '';
-  private fillCheck = 0;
   private fillKeys: string[] = [];
+  // tasselli pre-renderizzati della mappa (fisica + politica + confini)
+  private tiles = new Map<string, { c: HTMLCanvasElement; ver: string; used: number; x0: number; y0: number; ls: number; size: number }>();
+  private pool: HTMLCanvasElement[] = [];
+  private ver = '';
+  private frameNo = 0;
+  private arcBB: number[][] = [];
+  private arcPath: Path2D[] = [];
   badges: Badge[] = [];
   battleSpots: { id: number; x: number; y: number }[] = [];
   getState: () => GameState;
@@ -68,8 +80,13 @@ export class MapView {
     this.getState = getState;
     for (const p of MAP.provinces) this.provPath.set(p.id, arcPath(p.rings));
     MAP.seas.forEach((s, i) => { const pth = new Path2D(); for (const r of SEA_RINGS[i]) ringTo(pth, r, true); this.seaPath.set(s.id, pth); });
-    for (let i = 0; i < ARCS.length; i++) if (MAP.arcPairs[i][1] < 0) lineTo(this.coast, ARCS[i]);
-    this.fillCanvas.width = W / 2; this.fillCanvas.height = Math.ceil(H / 2);
+    for (let i = 0; i < ARCS.length; i++) {
+      const a = ARCS[i];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < a.length; k += 2) { if (a[k] < x0) x0 = a[k]; if (a[k] > x1) x1 = a[k]; if (a[k + 1] < y0) y0 = a[k + 1]; if (a[k + 1] > y1) y1 = a[k + 1]; }
+      this.arcBB.push([x0, y0, x1, y1]);
+      const pth = new Path2D(); lineTo(pth, a); this.arcPath.push(pth);
+    }
     this.resize();
     this.fit();
   }
@@ -80,16 +97,18 @@ export class MapView {
     try {
       const r = await fetch(import.meta.env.BASE_URL + 'map/physical.json');
       const j = await r.json();
-      const layer = (rings: number[][]) => { const p = new Path2D(); for (const ring of rings) ringTo(p, decode(ring, j.enc.layers), true); return p; };
-      const rivers = new Map<number, Path2D>();
-      for (const rv of j.rivers) {
-        const k = rv.r <= 4 ? 4 : rv.r <= 6 ? 6 : 8;
-        lineTo(rivers.get(k) ?? rivers.set(k, new Path2D()).get(k)!, decode(rv.p, j.enc.layers));
-      }
+      const feat = (a: Float32Array, close: boolean, r?: number): Feat => {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = 0; k < a.length; k += 2) { if (a[k] < x0) x0 = a[k]; if (a[k] > x1) x1 = a[k]; if (a[k + 1] < y0) y0 = a[k + 1]; if (a[k + 1] > y1) y1 = a[k + 1]; }
+        const path = new Path2D(); ringTo(path, a, close);
+        return { bb: [x0, y0, x1, y1], path, r };
+      };
+      const layer = (rings: number[][]) => rings.map((r) => feat(decode(r, j.enc.layers), true));
       this.phys = {
         land: layer(j.land), lakes: layer(j.lakes), glaciers: layer(j.glaciers), deserts: layer(j.deserts),
-        rivers: [...rivers].map(([r, path]) => ({ r, path })), lods: j.lods, peaks: j.peaks,
+        rivers: j.rivers.map((rv: { r: number; p: number[] }) => feat(decode(rv.p, j.enc.layers), false, rv.r)), lods: j.lods, peaks: j.peaks,
       };
+      this.ver = '';
     } catch (e) { console.warn('Mappa fisica non disponibile', e); }
     this.physLoading = false;
   }
@@ -154,8 +173,8 @@ export class MapView {
     for (const b of this.battleSpots) if (Math.hypot(sx - b.x, sy - b.y) < 18) return b.id;
     return null;
   }
-  physicalBlend() {
-    const t = Math.min(1, Math.max(0, (this.cam.scale - 1.5) / (3.2 - 1.5)));
+  physicalBlend(sc = this.cam.scale) {
+    const t = Math.min(1, Math.max(0, (sc - 1.5) / (3.2 - 1.5)));
     return t * t * (3 - 2 * t);
   }
 
@@ -166,16 +185,6 @@ export class MapView {
     sig += Object.values(s.nazioni).map((n) => n.nome).join(',');
     if (sig === this.sig) return;
     this.sig = sig;
-    this.innerBorders = new Path2D();
-    this.nationBorders = new Path2D();
-    this.freeBorders = new Path2D();
-    const own = MAP.provinces.map((p) => s.province[p.id].owner);
-    for (let i = 0; i < ARCS.length; i++) {
-      const [a, b] = MAP.arcPairs[i];
-      if (b < 0) continue;
-      const free = s.nazioni[own[a]]?.libera;
-      lineTo(own[a] !== own[b] ? this.nationBorders : free ? this.freeBorders : this.innerBorders, ARCS[i]);
-    }
     this.nationLabels = [];
     const byOwner = new Map<string, string[]>();
     for (const p of Object.values(s.province)) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p.id);
@@ -256,75 +265,80 @@ export class MapView {
     pat.setTransform(new DOMMatrix().scale(scale));
     return pat;
   }
-  private refreshFills(s: GameState) {
+  // versione della mappa: cambia quando cambiano proprietari, occupazioni, modalità o dati fisici
+  private refreshVersion(s: GameState) {
     const keys = MAP.provinces.map((p) => this.fillFor(s, p.id));
-    const sig = this.mode + '|' + keys.join(',');
     this.fillKeys = keys;
-    if (sig === this.fillSig) return;
-    this.fillSig = sig;
-    const g = this.fillCanvas.getContext('2d')!;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, this.fillCanvas.width, this.fillCanvas.height);
-    g.setTransform(0.5, 0, 0, 0.5, 0, 0);
-    MAP.provinces.forEach((p, i) => { g.fillStyle = this.style(g, keys[i], 2); g.fill(this.provPath.get(p.id)!, 'evenodd'); });
+    let h = 0;
+    const str = this.mode + '|' + keys.join(',') + '|' + (this.phys ? 1 : 0);
+    for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+    this.ver = String(h);
   }
 
   // ——— disegno ———
+  prof: Record<string, number> | null = null;
+  private lastMark = 0;
+  private mark(k: string) {
+    if (!this.prof) return;
+    const t = performance.now();
+    this.prof[k] = (this.prof[k] ?? 0) + t - this.lastMark;
+    this.lastMark = t;
+  }
   draw(dt: number) {
+    if (this.prof) this.lastMark = performance.now();
     const s = this.getState();
     this.time += dt;
+    this.frameNo++;
     const { ctx, dpr } = this;
     const sc = this.cam.scale;
-    this.refreshPolitics(s);
+    if (this.frameNo % 20 === 1) this.refreshPolitics(s);
+    if (!this.ver || this.frameNo % 12 === 0) this.refreshVersion(s);
     const t = this.physicalBlend();
     if (t > 0 || sc > 1.2) this.loadPhys();
+    // livello dei tasselli (densità ≥ quella dello schermo)
+    const dev = sc * dpr;
+    const L = Math.max(-8, Math.min(6, Math.ceil(Math.log2(dev) * 2) / 2));
+    const ls = 2 ** L, tw = TILE / ls;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#142233';
     ctx.fillRect(0, 0, this.w, this.h);
-    ctx.setTransform(dpr * sc, 0, 0, dpr * sc, -this.cam.x * sc * dpr, -this.cam.y * sc * dpr);
-    const view = [this.cam.x, this.cam.y, this.cam.x + this.w / sc, this.cam.y + this.h / sc];
-
-    // mappa fisica stilizzata
-    if (t > 0 && this.phys) {
-      ctx.globalAlpha = t;
-      this.drawPhysical(view, sc);
-      ctx.globalAlpha = 1;
+    ctx.setTransform(dev, 0, 0, dev, -this.cam.x * dev, -this.cam.y * dev);
+    ctx.imageSmoothingEnabled = true;
+    const vx0 = this.cam.x, vy0 = this.cam.y, vx1 = vx0 + this.w / sc, vy1 = vy0 + this.h / sc;
+    const tx0 = Math.max(0, Math.floor(vx0 / tw)), tx1 = Math.min(Math.ceil(W / tw) - 1, Math.floor(vx1 / tw));
+    const ty0 = Math.max(0, Math.floor(vy0 / tw)), ty1 = Math.min(Math.ceil(H / tw) - 1, Math.floor(vy1 / tw));
+    const ready: [number, number, string][] = [], missing: [number, number, string][] = [];
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const key = `${L}:${tx}:${ty}`;
+      const tile = this.tiles.get(key);
+      (tile && tile.ver === this.ver ? ready : missing).push([tx, ty, key]);
     }
-    if (t < 1) {
-      // base politica: terre emerse neutre
-      ctx.globalAlpha = 1 - t;
-      if (this.phys) { ctx.fillStyle = '#3b4250'; ctx.fill(this.phys.land, 'evenodd'); }
-      ctx.globalAlpha = 1;
+    const cx = (vx0 + vx1) / 2, cy = (vy0 + vy1) / 2;
+    missing.sort((a, b) => Math.hypot((a[0] + 0.5) * tw - cx, (a[1] + 0.5) * tw - cy) - Math.hypot((b[0] + 0.5) * tw - cx, (b[1] + 0.5) * tw - cy));
+    const t0 = performance.now();
+    let made = 0;
+    for (const m of missing) {
+      if (made > 0 && performance.now() - t0 > 9) break;
+      this.renderTile(s, L, m[0], m[1]);
+      made++;
+      ready.push(m);
     }
-    // aree politiche
-    if (this.fillCheck-- <= 0) { this.fillCheck = 8; this.refreshFills(s); }
-    const fillA = 0.88 - 0.68 * t;
-    if (fillA > 0.01) {
-      ctx.globalAlpha = fillA;
-      if (sc < 1.1) ctx.drawImage(this.fillCanvas, 0, 0, W, H);
-      else {
-        MAP.provinces.forEach((p, i) => {
-          if (!inView(p.bbox, view)) return;
-          ctx.fillStyle = this.style(ctx, this.fillKeys[i] ?? '#555', 1 / sc);
-          ctx.fill(this.provPath.get(p.id)!, 'evenodd');
-        });
-      }
-      ctx.globalAlpha = 1;
+    // aree non ancora pronte: usa tasselli vecchi o di altri livelli
+    for (const [tx, ty, key] of missing) {
+      if (ready.some((r) => r[2] === key)) continue;
+      this.drawFallback([tx * tw, ty * tw, (tx + 1) * tw, (ty + 1) * tw], dev);
     }
-    // confini
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.strokeStyle = t > 0.5 ? 'rgba(50,35,25,0.38)' : 'rgba(8,12,20,0.35)';
-    ctx.lineWidth = 0.8 / sc;
-    ctx.stroke(this.innerBorders);
-    if (sc > 1.4) { ctx.globalAlpha = Math.min(1, (sc - 1.4) / 1.5) * 0.6; ctx.stroke(this.freeBorders); ctx.globalAlpha = 1; }
-    ctx.strokeStyle = t > 0.5 ? 'rgba(70,20,25,0.8)' : 'rgba(6,8,14,0.9)';
-    ctx.lineWidth = Math.max(1.3, 2.1 * Math.min(1.5, Math.sqrt(sc))) / sc;
-    ctx.stroke(this.nationBorders);
-    ctx.strokeStyle = t > 0.5 ? 'rgba(30,60,90,0.7)' : 'rgba(150,180,210,0.35)';
-    ctx.lineWidth = 0.9 / sc;
-    ctx.stroke(this.coast);
-
-    // pace: province selezionabili
+    for (const [, , key] of ready) {
+      const tile = this.tiles.get(key)!;
+      tile.used = this.frameNo;
+      ctx.drawImage(tile.c, tile.x0, tile.y0, tile.size + 0.75 / dev, tile.size + 0.75 / dev);
+    }
+    if (this.tiles.size > MAX_TILES) {
+      const old = [...this.tiles.entries()].sort((a, b) => a[1].used - b[1].used).slice(0, this.tiles.size - MAX_TILES);
+      for (const [k, v] of old) { this.tiles.delete(k); this.pool.push(v.c); }
+    }
+    this.mark('mappa');
+    // evidenziazioni dal vivo
     if (this.peaceSel) {
       ctx.setLineDash([5 / sc, 4 / sc]);
       ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2 / sc;
@@ -340,75 +354,132 @@ export class MapView {
     this.drawPaths(s);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawLabels(s, t);
+    this.mark('etichette');
     this.drawUnits(s);
+    this.mark('unita');
   }
 
-  private drawPhysical(view: number[], sc: number) {
-    const ctx = this.ctx, P = this.phys!;
-    // oceano a fasce di profondità
-    ctx.fillStyle = '#a9d3e4';
-    ctx.fillRect(view[0], view[1], view[2] - view[0], view[3] - view[1]);
-    const lod = P.lods[sc >= 1.4 ? 1 : 0];
-    const SEA: Record<number, string> = { [-150]: '#86bcd8', [-1000]: '#649fc8', [-3000]: '#4c86b5' };
-    const LAND: Record<number, [string, string]> = {
-      200: ['#cdd5a0', '#a9b483'], 500: ['#d8cf9c', '#b3a77a'], 1000: ['#ceb48a', '#a68d68'],
-      1800: ['#b9987a', '#8f735b'], 2800: ['#a9917f', '#7f6b5d'], 4000: ['#ece9e4', '#b8b2ab'],
-    };
-    const visible = lod.chunks.filter((c) => c.x < view[2] && c.y < view[3] && c.x + c.w > view[0] && c.y + c.h > view[1]);
-    const bandPath = (c: Phys['lods'][0]['chunks'][0], v: number) => {
-      c.paths ??= new Map();
-      let p = c.paths.get(v);
-      if (!p) { p = new Path2D(); for (const [val, rings] of c.b) if (val === v) for (const r of rings) ringTo(p, decode(r, 2), true); c.paths.set(v, p); }
-      return p;
-    };
-    for (const v of [-150, -1000, -3000]) { ctx.fillStyle = SEA[v]; for (const c of visible) if (c.b.some((b) => b[0] === v)) ctx.fill(bandPath(c, v), 'evenodd'); }
-    // terra: biomi per latitudine
-    const grad = ctx.createLinearGradient(0, latY(72), 0, latY(-50));
-    const stops: [number, string][] = [[72, '#d9ddd6'], [64, '#a7b79a'], [56, '#8fae7b'], [46, '#a3bf7f'], [36, '#c3c88f'], [26, '#d4cf98'], [14, '#a9c07c'], [4, '#6fa266'], [-8, '#78a86a'], [-22, '#b9c084'], [-34, '#a7bd84'], [-50, '#97ad8a']];
-    for (const [lat, col] of stops) grad.addColorStop(Math.min(1, Math.max(0, (latY(lat) - latY(72)) / (latY(-50) - latY(72)))), col);
-    ctx.fillStyle = grad;
-    ctx.fill(P.land, 'evenodd');
-    ctx.save();
-    ctx.clip(P.land, 'evenodd');
-    ctx.fillStyle = '#e6d3a0'; ctx.fill(P.deserts, 'evenodd');
-    // rilievo a gradoni con ombra
-    const off = 1.1 / sc;
-    for (const v of [200, 500, 1000, 1800, 2800, 4000]) {
-      const [col, shadow] = LAND[v];
-      for (const c of visible) {
-        if (!c.b.some((b) => b[0] === v)) continue;
-        const pth = bandPath(c, v);
-        ctx.translate(off, off); ctx.fillStyle = shadow; ctx.fill(pth, 'evenodd'); ctx.translate(-off, -off);
-        ctx.fillStyle = col; ctx.fill(pth, 'evenodd');
+  private drawFallback(r: number[], dev: number) {
+    let best: { c: HTMLCanvasElement; ver: string; used: number; x0: number; y0: number; ls: number; size: number }[] = [];
+    for (const tl of this.tiles.values()) {
+      if (tl.x0 >= r[2] || tl.y0 >= r[3] || tl.x0 + tl.size <= r[0] || tl.y0 + tl.size <= r[1]) continue;
+      best.push(tl);
+    }
+    // prima i più grossolani, poi i più dettagliati
+    best = best.sort((a, b) => a.ls - b.ls);
+    for (const tl of best) {
+      const ix0 = Math.max(r[0], tl.x0), iy0 = Math.max(r[1], tl.y0), ix1 = Math.min(r[2], tl.x0 + tl.size), iy1 = Math.min(r[3], tl.y0 + tl.size);
+      if (ix1 <= ix0 || iy1 <= iy0) continue;
+      this.ctx.drawImage(tl.c, (ix0 - tl.x0) * tl.ls, (iy0 - tl.y0) * tl.ls, (ix1 - ix0) * tl.ls, (iy1 - iy0) * tl.ls, ix0, iy0, ix1 - ix0 + 0.75 / dev, iy1 - iy0 + 0.75 / dev);
+    }
+  }
+
+  private renderTile(s: GameState, L: number, tx: number, ty: number) {
+    const ls = 2 ** L, size = TILE / ls, x0 = tx * size, y0 = ty * size;
+    const bb = [x0, y0, x0 + size, y0 + size];
+    const key = `${L}:${tx}:${ty}`;
+    let c = this.tiles.get(key)?.c ?? this.pool.pop();
+    if (!c) { c = document.createElement('canvas'); c.width = c.height = TILE; }
+    const g = c.getContext('2d')!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, TILE, TILE);
+    g.setTransform(ls, 0, 0, ls, -x0 * ls, -y0 * ls);
+    const css = ls / this.dpr; // scala equivalente in pixel CSS
+    const lw = (px: number) => px / css;
+    const t = this.physicalBlend(css);
+    const hit = (b: number[]) => !(b[0] > bb[2] || b[1] > bb[3] || b[2] < bb[0] || b[3] < bb[1]);
+    g.fillStyle = '#142233';
+    g.fillRect(x0, y0, size, size);
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    const P = this.phys;
+    if (P && t > 0) {
+      g.globalAlpha = t;
+      g.fillStyle = '#a9d3e4'; g.fillRect(x0, y0, size, size);
+      const lod = P.lods[css >= 1.4 ? 1 : 0];
+      const chunks = lod.chunks.filter((ch) => ch.x < bb[2] && ch.y < bb[3] && ch.x + ch.w > bb[0] && ch.y + ch.h > bb[1]);
+      const band = (ch: Phys['lods'][0]['chunks'][0], v: number) => {
+        ch.paths ??= new Map();
+        let pth = ch.paths.get(v);
+        if (!pth) { pth = new Path2D(); for (const [val, rings] of ch.b) if (val === v) for (const r of rings) ringTo(pth, decode(r, 2), true); ch.paths.set(v, pth); }
+        return pth;
+      };
+      for (const v of [-150, -1000, -3000]) { g.fillStyle = SEA_COL[v]; for (const ch of chunks) if (ch.b.some((x) => x[0] === v)) g.fill(band(ch, v), 'evenodd'); }
+      g.fillStyle = biome(g);
+      for (const f of P.land) if (hit(f.bb)) g.fill(f.path, 'evenodd');
+      g.fillStyle = '#e6d3a0';
+      for (const f of P.deserts) if (hit(f.bb)) g.fill(f.path, 'evenodd');
+      const off = lw(1.1);
+      for (const v of [200, 500, 1000, 1800, 2800, 4000]) {
+        const [col, shadow] = LAND_COL[v];
+        for (const ch of chunks) {
+          if (!ch.b.some((x) => x[0] === v)) continue;
+          const pth = band(ch, v);
+          g.translate(off, off); g.fillStyle = shadow; g.fill(pth, 'evenodd'); g.translate(-off, -off);
+          g.fillStyle = col; g.fill(pth, 'evenodd');
+        }
       }
-    }
-    ctx.fillStyle = '#f4f6f8'; ctx.fill(P.glaciers, 'evenodd');
-    ctx.restore();
-    ctx.fillStyle = '#86bcd8'; ctx.fill(P.lakes, 'evenodd');
-    ctx.strokeStyle = 'rgba(60,110,150,0.55)'; ctx.lineWidth = 0.7 / sc; ctx.stroke(P.lakes);
-    // fiumi
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const { r, path } of P.rivers) {
-      if ((r === 6 && sc < 1.8) || (r === 8 && sc < 3.5)) continue;
-      ctx.strokeStyle = '#5b98c7';
-      ctx.lineWidth = (r === 4 ? 1.9 : r === 6 ? 1.3 : 0.9) / sc * Math.min(1.8, Math.max(1, sc / 3));
-      ctx.stroke(path);
-    }
-    // cime
-    if (sc > 2.6) {
-      const k = Math.min(1, (sc - 2.6) / 1.2);
-      ctx.globalAlpha *= k;
-      for (const [x, y, e] of P.peaks) {
-        if (x < view[0] || x > view[2] || y < view[1] || y > view[3]) continue;
-        if (e < 2200 && sc < 4.5) continue;
-        const sz = (5 + Math.min(6, (e - 1500) / 600)) / sc;
-        ctx.beginPath(); ctx.moveTo(x - sz, y + sz * 0.6); ctx.lineTo(x, y - sz); ctx.lineTo(x + sz, y + sz * 0.6); ctx.closePath();
-        ctx.fillStyle = '#8a6f58'; ctx.fill();
-        ctx.beginPath(); ctx.moveTo(x - sz * 0.35, y - sz * 0.3); ctx.lineTo(x, y - sz); ctx.lineTo(x + sz * 0.35, y - sz * 0.3); ctx.closePath();
-        ctx.fillStyle = '#f5f3ef'; ctx.fill();
+      g.fillStyle = '#f4f6f8';
+      for (const f of P.glaciers) if (hit(f.bb)) g.fill(f.path, 'evenodd');
+      g.fillStyle = '#86bcd8'; g.strokeStyle = 'rgba(60,110,150,0.55)'; g.lineWidth = lw(0.7);
+      for (const f of P.lakes) if (hit(f.bb)) { g.fill(f.path, 'evenodd'); g.stroke(f.path); }
+      g.strokeStyle = '#5b98c7';
+      for (const f of P.rivers) {
+        const r = f.r ?? 9;
+        if (!hit(f.bb) || (r > 4 && css < 1.8) || (r > 6 && css < 3.5)) continue;
+        g.lineWidth = lw((r <= 4 ? 1.9 : r <= 6 ? 1.3 : 0.9) * Math.min(1.8, Math.max(1, css / 3)));
+        g.stroke(f.path);
       }
-      ctx.globalAlpha /= k;
+      if (css > 2.6) {
+        for (const [px, py, e] of P.peaks) {
+          if (px < bb[0] - 10 || px > bb[2] + 10 || py < bb[1] - 10 || py > bb[3] + 10) continue;
+          if (e < 2200 && css < 4.5) continue;
+          const sz = lw(5 + Math.min(6, (e - 1500) / 600));
+          g.beginPath(); g.moveTo(px - sz, py + sz * 0.6); g.lineTo(px, py - sz); g.lineTo(px + sz, py + sz * 0.6); g.closePath();
+          g.fillStyle = '#8a6f58'; g.fill();
+          g.beginPath(); g.moveTo(px - sz * 0.35, py - sz * 0.3); g.lineTo(px, py - sz); g.lineTo(px + sz * 0.35, py - sz * 0.3); g.closePath();
+          g.fillStyle = '#f5f3ef'; g.fill();
+        }
+      }
+      g.globalAlpha = 1;
     }
+    if (P && t < 1) {
+      g.globalAlpha = 1 - t;
+      g.fillStyle = '#3b4250';
+      for (const f of P.land) if (hit(f.bb)) g.fill(f.path, 'evenodd');
+      g.globalAlpha = 1;
+    }
+    // aree politiche
+    const fillA = 0.88 - 0.68 * t;
+    g.globalAlpha = fillA;
+    MAP.provinces.forEach((p, i) => {
+      if (!hit(p.bbox) && p.bbox[2] - p.bbox[0] < W / 2) return;
+      g.fillStyle = this.style(g, this.fillKeys[i] ?? '#555', this.dpr / ls);
+      g.fill(this.provPath.get(p.id)!, 'evenodd');
+    });
+    g.globalAlpha = 1;
+    // confini
+    const own = this.fillKeys.length ? MAP.provinces.map((p) => s.province[p.id].owner) : [];
+    const inner = new Path2D(), nat = new Path2D(), free = new Path2D(), coast = new Path2D();
+    for (let i = 0; i < ARCS.length; i++) {
+      if (!hit(this.arcBB[i])) continue;
+      const [a, b] = MAP.arcPairs[i];
+      const pth = this.arcPath[i];
+      if (b < 0) coast.addPath(pth);
+      else if (own[a] !== own[b]) nat.addPath(pth);
+      else if (s.nazioni[own[a]]?.libera) free.addPath(pth);
+      else inner.addPath(pth);
+    }
+    g.strokeStyle = t > 0.5 ? 'rgba(50,35,25,0.38)' : 'rgba(8,12,20,0.35)';
+    g.lineWidth = lw(0.8);
+    g.stroke(inner);
+    if (css > 1.4) { g.globalAlpha = Math.min(1, (css - 1.4) / 1.5) * 0.6; g.stroke(free); g.globalAlpha = 1; }
+    g.strokeStyle = t > 0.5 ? 'rgba(70,20,25,0.8)' : 'rgba(6,8,14,0.9)';
+    g.lineWidth = lw(Math.max(1.3, 2.1 * Math.min(1.5, Math.sqrt(css))));
+    g.stroke(nat);
+    g.strokeStyle = t > 0.5 ? 'rgba(30,60,90,0.7)' : 'rgba(150,180,210,0.35)';
+    g.lineWidth = lw(0.9);
+    g.stroke(coast);
+    this.tiles.set(key, { c, ver: this.ver, used: this.frameNo, x0, y0, ls, size });
   }
 
   private drawPaths(s: GameState) {
