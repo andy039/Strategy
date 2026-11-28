@@ -1,8 +1,12 @@
 # Ecumene
 
-Strategia politica e militare **in tempo reale** sul mondo antico. Primo prototipo: **il Mediterraneo nel 264 a.C.**, all'inizio della Prima guerra punica.
+Strategia politica e militare **in tempo reale** sul mondo intero. Si parte nel **264 a.C.**: Roma e Cartagine alla vigilia della Prima guerra punica, i regni ellenistici, l'impero Maurya di Ashoka, la Cina dei Regni Combattenti, Kush, i regni dell'Arabia meridionale, i popoli delle steppe, la Mesoamerica e le Ande.
 
-Non c'è vittoria né sconfitta: guidi uno Stato e la sua dinastia (o classe dirigente) finché vuoi. Se la tua nazione viene distrutta, la storia del mondo prosegue.
+Non c'è vittoria né sconfitta: guidi uno Stato e la sua dinastia (o classe dirigente) finché vuoi.
+
+## APK Android
+
+A ogni push, GitHub Actions compila l'APK e lo pubblica nelle **Releases** del repository, con il nome `Ecumene.apk`. Scaricalo sul telefono e installalo, consentendo l'installazione da fonti sconosciute.
 
 ## Avvio
 
@@ -33,40 +37,62 @@ npm run map       # rigenera la mappa dai dati geografici (serve la rete)
 | Selezionare | clic su provincia, esercito o battaglia | tocco |
 | Muovere un esercito | selezionalo, poi **clic destro** sulla destinazione (o "Muovi") | "Muovi", poi tocca la destinazione |
 | Pausa / velocità | Spazio, tasti 1–5 | pulsanti in alto a destra |
-| Chiudere un pannello | Esc | × |
+| Chiudere pannelli o l'albero tecnologico | Esc | × |
 
-Da lontano vedi la **mappa politica**, con i colori delle nazioni. Avvicinandoti, la mappa si trasforma gradualmente nella **cartina fisica** reale: rilievi, fiumi, deserti, città. La barra a sinistra offre anche le mappe diplomatica, del malcontento e fisica.
+La partita parte **in pausa**, con una presentazione della situazione. Le guerre storiche scoppiano solo dopo alcuni mesi, con un preavviso, e nei primi tre anni nessuna potenza dichiara guerra al giocatore.
+
+## La mappa
+
+- **Lontano**: mappa politica con i colori delle nazioni.
+- **Vicino**: si dissolve in una **mappa fisica stilizzata e vettoriale**, nitida a ogni zoom. Contiene:
+  - fasce di altitudine con ombre a gradoni, cime innevate, ghiacciai e deserti;
+  - fondali a più profondità, laghi e fiumi;
+  - biomi colorati secondo la latitudine.
+- **Confini reali**: le 825 province sono costruite dalle 4.596 regioni amministrative di Natural Earth.
+  - Sono raggruppate attorno a 404 città storiche e suddivise dove una regione ne contiene più d'una.
+  - I confini sono condivisi in modo topologicamente esatto.
+  - Le terre senza Stato si possono **colonizzare**.
+- Altre mappe: diplomatica, del malcontento e delle risorse.
 
 ## Sistemi di gioco
 
-- **Mappa reale**: 268 province e 41 zone di mare ricavate da dati veri: elevazione (Terrarium/AWS), coste, laghi, fiumi e deserti (Natural Earth). I confini seguono il terreno: le catene montuose fanno da frontiera.
-- **69 nazioni storiche** del 264 a.C., con sovrani reali: Roma (consoli), Cartagine, Siracusa di Ierone II, la Macedonia di Antigono Gonata, l'Egitto di Tolomeo II, i Seleucidi, i regni ellenistici, le leghe greche, i popoli celti, iberici, numidi, sciti e molti altri. Guerre iniziali storiche: la Prima guerra punica e la Guerra cremonidea.
-- **Risorse**: popolazione, ricchezza (talenti), sapere, stabilità, più manodopera e stanchezza di guerra.
-- **Economia**: tasse, commercio marittimo, mantenimento di eserciti e flotte. Sette edifici: fattorie, mercato, porto, caserma, tempio, biblioteca, mura.
-- **Combattimento avanzato**:
-  - Le battaglie durano giorni e hanno fasi: schermaglie, mischia, battaglia campale.
-  - Ogni esercito si schiera con centro, ali e tiratori; l'ampiezza del fronte dipende dal terreno.
-  - La cavalleria che vince sulle ali aggira il centro nemico.
-  - Il morale crolla con le perdite, e chi si rompe fugge inseguito dalla cavalleria.
-  - Gli elefanti possono imbizzarrirsi; attraversare un fiume penalizza chi attacca.
-  - **5 tattiche** si contrastano a vicenda: assalto, difesa, accerchiamento, finta ritirata, schermaglia. I generali abili prevedono la mossa nemica.
-  - Le unità cambiano per cultura (legionari, falangiti, cavalleria numida, catafratti, frombolieri baleari…).
-- **Assedi** con guarnigioni, macchine d'assedio, blocco navale e assalti alle mura.
-- **Flotte**: triremi e quinqueremi. I trasporti senza scorta vengono affondati.
-- **Rifornimenti e logoramento**: gli eserciti troppo grandi soffrono la fame, soprattutto d'inverno in montagna e d'estate nel deserto.
-- **Diplomazia**: alleanze, doni, vassalli (tributi, annessione, guerre d'indipendenza), rivendicazioni, tregue. La pace si negozia con punteggio di guerra e termini: pace bianca, cessione di province, tributo, vassallaggio.
-- **Dinastie e politica interna**:
-  - Sovrani ed eredi invecchiano, muoiono e si succedono, con reggenze e crisi di successione. I pretendenti scatenano guerre civili e possono fondare una nuova dinastia.
-  - Le repubbliche tengono elezioni periodiche, in cui scegli tu il candidato.
-  - Il malcontento genera rivolte. Le province ribelli possono proclamare l'indipendenza: così nascono nuove nazioni.
-- **Intelligenza artificiale**: ogni nazione recluta, costruisce, ricerca, dichiara guerre, stringe alleanze, assedia, si ritira davanti a forze superiori e tratta la pace.
-- **18 tecnologie** dell'Antichità.
+- **Risorse**: popolazione, ricchezza (talenti), sapere, stabilità, manodopera, stanchezza di guerra.
+- **Beni**: grano, cavalli e bestiame, ferro, legname, pietra, beni di lusso.
+  - Ogni provincia produce un bene.
+  - Le truppe consumano grano; la cavalleria richiede cavalli; la fanteria pesante e le macchine richiedono ferro; gli edifici richiedono pietra e legname.
+  - Le eccedenze si vendono e le carenze si comprano automaticamente.
+  - Senza grano arriva la carestia.
+- **Province**: ognuna ha un focus (agricoltura, commercio, leva, ordine pubblico) e 11 tipi di edificio.
+- **Governo**: 8 forme (monarchia, impero, tirannide, repubblica, oligarchia, teocrazia, lega, confederazione tribale), ciascuna con la propria successione.
+  - Si possono riformare, con un costo in talenti e stabilità.
+  - **Leggi** su reclutamento (anche mercenari), commercio, religione, proprietà della terra e giustizia.
+  - **Consiglio** di quattro ministri, che nomini o congedi. I consiglieri ambiziosi possono ordire congiure.
+- **Dinastia**: sovrano, famiglia ed erede designabile, reggenze, crisi di successione, pretendenti e guerre civili.
+  - Le repubbliche tengono elezioni in cui scegli il candidato.
+  - Il sovrano può guidare un esercito, ma se cade in battaglia si apre la successione.
+- **Due alberi tecnologici** (civile e militare), con 84 avanzamenti dall'Antichità all'Alto Medioevo.
+  - Le due ricerche avanzano in parallelo e scegli tu come ripartire il sapere.
+  - Le tecnologie militari sbloccano unità e tattiche.
+- **Combattimento**:
+  - battaglie a fasi con schieramento su centro, ali e tiratori;
+  - aggiramenti, morale, inseguimenti, elefanti, guadi;
+  - 5 tattiche contrapposte;
+  - generali che acquistano esperienza, si addestrano e si nominano;
+  - assedi, flotte, trasporti affondabili, rifornimenti.
+- **Diplomazia**: alleanze, doni, vassalli, tregue.
+  - Trattati di pace in cui le province da ottenere **si scelgono cliccando sulla mappa**.
+- **Intelligenza artificiale** per oltre 120 nazioni. Ricercano, colonizzano, nominano consiglieri, fanno guerre e paci.
 
 ## Struttura del codice
 
 ```
-scripts/build-map.ts   pipeline che genera la mappa (rilievo, province, confini, adiacenze)
-src/data/world264.ts   scenario storico: province, nazioni, sovrani, guerre iniziali
+scripts/build-world.ts pipeline che genera la mappa del mondo (province, confini, mari, mappa fisica)
+scripts/icons.ts       icone dell'app Android
+android/               progetto Android (Capacitor)
+src/data/world264.ts   scenario storico del Mediterraneo
+src/data/world_extra.ts il resto del mondo: nazioni, città, mari
+src/core/content.ts    alberi tecnologici, governi, leggi, beni, consiglio
+src/core/mods.ts       somma dei modificatori di una nazione
 src/core/              motore di gioco (puro TypeScript, testabile senza browser)
   defs.ts              unità, culture, terreni, edifici, tecnologie, tattiche
   state.ts             stato iniziale
@@ -84,13 +110,9 @@ Lo stato di gioco è un unico oggetto serializzabile. Il salvataggio usa il brow
 
 ## Piano per le versioni successive
 
-1. **Ere e scala temporale variabile**: Preistoria, Antichità, Medioevo, Età moderna, Età industriale, Età atomica.
-   - La velocità del tempo cambia con l'era: un giorno di gioco nell'Antichità, settimane o mesi nella Preistoria.
-   - Ogni era porta nuove unità, edifici e tecnologie.
-   - Si passa all'era successiva con il sapere accumulato e con degli eventi.
-2. **Mappa del mondo intero**: la pipeline è già parametrica. Basta estendere i limiti geografici e aggiungere le province e gli scenari di partenza.
-3. **Età atomica**:
-   - Tensione globale e deterrenza.
-   - Crisi che possono degenerare in escalation, fino al rischio di distruzione totale.
-4. **Personaggi più ricchi**: matrimoni dinastici, consiglieri, complotti.
-5. **Commercio**: rotte commerciali e risorse strategiche (ferro, cavalli, grano, legname).
+1. **Ere successive giocabili**: Medioevo, Età moderna, industriale, atomica.
+   - Ogni era porta nuove unità e una scala temporale diversa.
+   - Gli alberi tecnologici arrivano già all'Alto Medioevo.
+2. **Età atomica**: tensione globale, deterrenza e rischio di distruzione totale.
+3. **Personaggi più ricchi**: matrimoni dinastici e complotti più articolati.
+4. **Rotte commerciali** visibili sulla mappa.
