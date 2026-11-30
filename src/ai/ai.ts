@@ -1,7 +1,7 @@
 // Intelligenza artificiale delle nazioni.
 import { cultureOf, EDIFICI_LIST, type Edificio, type UnitType } from '../core/defs';
 import { availableTechs, budget, buildShips, buildingCost, canBuild, recruit, recruitableUnits, startBuilding } from '../core/economy';
-import { coastSeas, isSea, landNeighbors, seaCoasts, seaNeighbors } from '../core/map';
+import { coastSeas, inAmerica, isSea, landNeighbors, seaCoasts, seaNeighbors } from '../core/map';
 import { armyStrength, canEnter, edgeDays, MinHeap, sameSide } from '../core/military';
 import {
   aiAcceptsPeace, canDeclareWar, declareWar, demandVassal, hasClaim, leaveWar, makePeace, nationPower, neighborsOf, proposeAlliance,
@@ -58,9 +58,22 @@ function go(s: GameState, a: Army, path: string[]) {
   if (!same) { a.progress = 0; a.edgeDays = path.length ? edgeDays(s, a, a.loc, path[0]) : 0; }
 }
 
+// eserciti per luogo (anche quelli a metà strada verso il luogo), ricalcolato ogni giorno
+let NEAR: { s: GameState; day: number; n: number; m: Map<string, Army[]> } | null = null;
+function armiesNear(s: GameState, node: string) {
+  if (!NEAR || NEAR.s !== s || NEAR.day !== s.giorno || NEAR.n !== s.armate.length) {
+    const m = new Map<string, Army[]>();
+    for (const a of s.armate) {
+      (m.get(a.loc) ?? m.set(a.loc, []).get(a.loc)!).push(a);
+      if (a.path[0] && a.progress > a.edgeDays * 0.5) (m.get(a.path[0]) ?? m.set(a.path[0], []).get(a.path[0])!).push(a);
+    }
+    NEAR = { s, day: s.giorno, n: s.armate.length, m };
+  }
+  return NEAR.m.get(node) ?? [];
+}
 function strengthAt(s: GameState, node: string, pred: (a: Army) => boolean, kind: 'terra' | 'mare' = 'terra') {
   let t = 0;
-  for (const a of s.armate) if (a.kind === kind && (a.loc === node || a.path[0] === node && a.progress > a.edgeDays * 0.5) && pred(a)) t += armyStrength(s, a, s.province[node]?.terreno);
+  for (const a of armiesNear(s, node)) if (a.kind === kind && (a.loc === node || a.path[0] === node && a.progress > a.edgeDays * 0.5) && pred(a)) t += armyStrength(s, a, s.province[node]?.terreno);
   return t;
 }
 
@@ -229,6 +242,13 @@ export function aiEconomy(s: GameState, nid: string) {
       if (best) appoint(s, nid, r, best[1]);
       break;
     }
+  }
+  // colonizzazione oltremare (dopo la scoperta delle Americhe)
+  if (s.scoperte?.america && n.tech.includes('nav_oceanica') && n.oro > 220 && rand(s) < 0.45) {
+    const mineAm = new Set(provincesOf(s, nid).filter((p) => inAmerica(p.id)).flatMap((p) => landNeighbors(p.id).map((x) => x.to)));
+    const cands = Object.values(s.province).filter((p) => p.owner === FREE && !p.colonia && p.costiera && inAmerica(p.id) && !canColonize(s, nid, p.id));
+    const pickC = cands.sort((a, b) => (mineAm.has(b.id) ? 1000 : 0) + b.pop - ((mineAm.has(a.id) ? 1000 : 0) + a.pop))[Math.floor(rand(s) * Math.min(3, cands.length))];
+    if (pickC) colonize(s, nid, pickC.id);
   }
   // colonizzazione delle terre libere vicine
   if (n.oro > 160 && !war && rand(s) < 0.12) {

@@ -34,6 +34,12 @@ export const MP: Record<string, MapProvince> = Object.fromEntries(MAP.provinces.
 export const MS: Record<string, MapSea> = Object.fromEntries(MAP.seas.map((s) => [s.id, s]));
 export const PROV_INDEX: Record<string, number> = Object.fromEntries(MAP.provinces.map((p, i) => [p.id, i]));
 export const SEA_NAME: Record<string, string> = Object.fromEntries(MAP.seas.map((s) => [s.id, s.nome]));
+const SEA_NAME0 = { ...SEA_NAME };
+// nomi dei mari secondo lo scenario
+export function applySeaNames(over?: Record<string, string>) { Object.assign(SEA_NAME, SEA_NAME0, over ?? {}); }
+// le Americhe (e l'oceano occidentale): sconosciute al Vecchio Mondo fino alla scoperta
+const AMERICA = new Set([...MAP.provinces.filter((p) => p.clon < -28).map((p) => p.id), ...MAP.seas.filter((x) => x.lon < -28).map((x) => x.id)]);
+export function inAmerica(id: string) { return AMERICA.has(id); }
 const SEA_SET = new Set(MAP.seas.map((s) => s.id));
 export const isSea = (id: string) => SEA_SET.has(id);
 
@@ -48,9 +54,16 @@ export function haversine(lon1: number, lat1: number, lon2: number, lat2: number
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
+const DIST = new Map<string, number>();
 export function distanceKm(a: string, b: string) {
-  const [x1, y1] = nodeLonLat(a), [x2, y2] = nodeLonLat(b);
-  return haversine(x1, y1, x2, y2);
+  const k = a < b ? a + '|' + b : b + '|' + a;
+  let d = DIST.get(k);
+  if (d === undefined) {
+    const [x1, y1] = nodeLonLat(a), [x2, y2] = nodeLonLat(b);
+    d = haversine(x1, y1, x2, y2);
+    if (DIST.size < 200000) DIST.set(k, d);
+  }
+  return d;
 }
 
 // proiezione di Miller (uguale alla pipeline)

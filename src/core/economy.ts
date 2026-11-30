@@ -1,7 +1,7 @@
 // Economia: tasse, commercio, beni, mantenimento, edifici, reclutamento, ricerca, popolazione, colonie.
 import { BENI, BENI_EDIFICI, BENI_LIST, BENI_UNITA, TECH, TECHS, techCost, type Bene, type TechDef } from './content';
 import { cultureOf, EDIFICI, SHIPS, UNITS, type Edificio, type ShipType, type UnitType } from './defs';
-import { coastSeas, landNeighbors, seaCoasts } from './map';
+import { coastSeas, inAmerica, landNeighbors, seaCoasts } from './map';
 import { log } from './log';
 import { autoTrade } from './market';
 import { index, invalidateIndex } from './index';
@@ -296,19 +296,31 @@ export function buildShips(s: GameState, nid: string, pid: string, ships: Ships)
 }
 
 // ——— colonizzazione delle terre libere ———
-export function colonyCost(p: Province) {
-  return { oro: Math.round(50 + p.pop * 0.25), uomini: 1000, giorni: 240 };
+export function colonyCost(p: Province, n?: Nation, oltremare = false) {
+  const k = n?.tech.includes('colonie') ? 0.75 : 1;
+  return { oro: Math.round((50 + p.pop * 0.25) * (oltremare ? 1.6 : 1) * k), uomini: 1000, giorni: Math.round((oltremare ? 300 : 240) * k) };
+}
+// colonia oltremare: terre delle Americhe raggiungibili via oceano, dopo la scoperta e con la navigazione oceanica
+export function overseas(s: GameState, n: Nation, pid: string) {
+  const p = s.province[pid];
+  if (!p || !s.scoperte?.america || !inAmerica(pid) || inAmerica(n.capitale)) return false;
+  if (!n.tech.includes('nav_oceanica') || !p.costiera) return false;
+  return (index(s).owner.get(n.id) ?? []).some((x) => x.costiera);
 }
 export function canColonize(s: GameState, nid: string, pid: string): string | null {
   const n = s.nazioni[nid], p = s.province[pid];
   if (!n || !p) return 'Provincia non valida';
   if (p.owner !== FREE) return 'La provincia appartiene già a qualcuno';
   if (p.colonia) return p.colonia.owner === nid ? 'Colonia già in fondazione' : 'Un’altra nazione la sta colonizzando';
+  // nelle Americhe dal Vecchio Mondo si arriva solo con la colonizzazione oltremare
+  const viaMare = !inAmerica(pid) || inAmerica(n.capitale);
   const near = landNeighbors(pid).some((x) => s.province[x.to]?.owner === nid)
-    || coastSeas(pid).some((sea) => seaCoasts(sea).some((c) => s.province[c]?.owner === nid));
-  if (!near) return 'Serve una nostra provincia confinante o sullo stesso mare';
-  if (Object.values(s.province).filter((x) => x.colonia?.owner === nid).length >= 2) return 'Al massimo due colonie alla volta';
-  const c = colonyCost(p);
+    || (viaMare && coastSeas(pid).some((sea) => seaCoasts(sea).some((c) => s.province[c]?.owner === nid)));
+  const far = !near && overseas(s, n, pid);
+  if (!near && !far) return s.scoperte && !s.scoperte.america && inAmerica(pid) ? 'Terre sconosciute' : inAmerica(pid) && !n.tech.includes('nav_oceanica') && s.scoperte?.america ? 'Serve la navigazione oceanica' : 'Serve una nostra provincia confinante o sullo stesso mare';
+  const max = n.tech.includes('colonie') ? 4 : n.tech.includes('nav_oceanica') ? 3 : 2;
+  if (Object.values(s.province).filter((x) => x.colonia?.owner === nid).length >= max) return `Al massimo ${max} colonie alla volta`;
+  const c = colonyCost(p, n, far);
   if (n.oro < c.oro) return `Servono ${c.oro} talenti`;
   if (n.manodopera < c.uomini) return 'Servono 1.000 coloni (manodopera)';
   return null;
@@ -316,7 +328,9 @@ export function canColonize(s: GameState, nid: string, pid: string): string | nu
 export function colonize(s: GameState, nid: string, pid: string) {
   const err = canColonize(s, nid, pid);
   if (err) return err;
-  const p = s.province[pid], c = colonyCost(p), n = s.nazioni[nid];
+  const p = s.province[pid], n = s.nazioni[nid];
+  const near = landNeighbors(pid).some((x) => s.province[x.to]?.owner === nid) || coastSeas(pid).some((sea) => seaCoasts(sea).some((c) => s.province[c]?.owner === nid));
+  const c = colonyCost(p, n, !near);
   n.oro -= c.oro; n.manodopera -= c.uomini;
   p.colonia = { owner: nid, giorni: c.giorni };
   return null;

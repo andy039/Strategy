@@ -1,6 +1,6 @@
 // Movimento, battaglie terrestri e navali, assedi, logoramento.
 import { CULTURES, cultureOf, SHIPS, TATTICHE, TACTIC_MATRIX, TERRAIN, UNITS, UNIT_GENERIC, type ShipType, type Tattica, type Terreno, type UnitType } from './defs';
-import { coastSeas, distanceKm, isSea, landNeighbors, MP, MS, SEA_NAME, seaCoasts, seaNeighbors } from './map';
+import { coastSeas, distanceKm, inAmerica, isSea, landNeighbors, MP, MS, SEA_NAME, seaCoasts, seaNeighbors } from './map';
 import { log } from './log';
 import { invalidateIndex } from './index';
 import { mu, mv, unlockedTactics } from './mods';
@@ -18,6 +18,11 @@ export function sameSide(s: GameState, a: string, b: string) {
   return false;
 }
 export function canEnter(s: GameState, nation: string, id: string) {
+  // prima della scoperta il Vecchio Mondo non conosce le Americhe (e viceversa)
+  if (s.scoperte && !s.scoperte.america) {
+    const n = s.nazioni[nation];
+    if (n && !n.ribelle && inAmerica(id) !== inAmerica(n.capitale || id)) return false;
+  }
   if (isSea(id)) return true;
   const p = s.province[id];
   if (!p) return false;
@@ -124,8 +129,26 @@ export function eff(n: Nation | undefined, t: UnitType, terreno: Terreno): Eff {
   e.morale *= 1 + mv(n, 'morale');
   return e;
 }
+// nomi delle truppe secondo le tecnologie raggiunte (dalla più moderna alla più antica)
+const ERA_UNIT: Partial<Record<UnitType, [string, string][]>> = {
+  pesante: [['forze_speciali', 'Fanteria meccanizzata'], ['fucile_retrocarica', 'Fanteria'], ['fucile_baionetta', 'Fanteria di linea'], ['moschetto', 'Moschettieri'], ['tercio', 'Tercios'], ['svizzeri', 'Picchieri']],
+  leggera: [['forze_speciali', 'Forze speciali'], ['fucile_retrocarica', 'Bersaglieri'], ['fucile_baionetta', 'Cacciatori'], ['archibugio', 'Schermagliatori']],
+  tiratori: [['missili', 'Lanciamissili'], ['mitragliatrice', 'Mitraglieri'], ['moschetto', 'Fucilieri'], ['archibugio', 'Archibugieri']],
+  cavalleria: [['elicotteri', 'Elicotteri d’assalto'], ['guerra_lampo', 'Fanteria motorizzata'], ['dragoni', 'Dragoni']],
+  catafratti: [['carro_armato', 'Carri armati'], ['fucile_baionetta', 'Corazzieri'], ['armatura_piastre', 'Cavalieri in armatura']],
+  macchine: [['missili', 'Batterie missilistiche'], ['artiglieria_pesante', 'Artiglieria pesante'], ['artiglieria_campo', 'Cannoni'], ['bombarde', 'Bombarde']],
+};
+const ERA_SHIP: Record<string, [string, string][]> = {
+  triremi: [['missili', 'Cacciatorpediniere'], ['corazzata', 'Incrociatori'], ['vascello_linea', 'Fregate'], ['nav_oceanica', 'Caravelle'], ['caracca', 'Galee']],
+  quinqueremi: [['portaerei', 'Portaerei'], ['corazzata', 'Corazzate'], ['vascello_linea', 'Vascelli di linea'], ['galeone', 'Galeoni'], ['caracca', 'Caracche']],
+};
 export function unitName(n: Nation | undefined, t: UnitType) {
+  for (const [tech, nome] of ERA_UNIT[t] ?? []) if (n?.tech.includes(tech)) return nome;
   return CULTURES[n?.cultura ?? '']?.nomi[t] ?? UNIT_GENERIC[t];
+}
+export function shipName(n: Nation | undefined, t: ShipType) {
+  for (const [tech, nome] of ERA_SHIP[t] ?? []) if (n?.tech.includes(tech)) return nome;
+  return SHIPS[t].nome;
 }
 export function armyStrength(s: GameState, a: Army, terreno: Terreno = 'pianura') {
   const n = s.nazioni[a.owner];
@@ -169,8 +192,9 @@ export function moveArmies(s: GameState) {
 }
 
 // ——— Battaglie ———
-function hostileGroups(s: GameState, node: string, kind: 'terra' | 'mare') {
-  const here = s.armate.filter((a) => a.loc === node && a.kind === kind && !a.ritirata && !a.battaglia && (kind === 'mare' ? totalShips(a) > 0 : totalMen(a.units) > 0));
+function hostileGroups(s: GameState, all: Army[], kind: 'terra' | 'mare') {
+  const here = all.filter((a) => a.kind === kind && !a.ritirata && !a.battaglia && (kind === 'mare' ? totalShips(a) > 0 : totalMen(a.units) > 0));
+  if (here.length < 2) return null;
   for (let i = 0; i < here.length; i++) for (let j = i + 1; j < here.length; j++) {
     if (atWar(s, here[i].owner, here[j].owner)) return [here[i], here[j]] as const;
   }
@@ -189,12 +213,14 @@ export function startBattles(s: GameState) {
       else if (dSide) { b.d.armate.push(a.id); a.battaglia = b.id; a.path = []; b.d.iniziale += a.kind === 'mare' ? totalShips(a) : totalMen(a.units); b.log.push(`Giorno ${b.giorno + 1}: rinforzi per ${s.nazioni[a.owner].nome}: ${a.nome}.`); }
     }
   }
-  const nodes = new Set(s.armate.map((a) => a.loc));
-  for (const node of nodes) {
+  const byLoc = new Map<string, Army[]>();
+  for (const a of s.armate) (byLoc.get(a.loc) ?? byLoc.set(a.loc, []).get(a.loc)!).push(a);
+  for (const [node, all] of byLoc) {
+    if (all.length < 2) continue;
     for (const kind of ['terra', 'mare'] as const) {
       if (kind === 'terra' && isSea(node)) continue;
       if (s.battaglie.some((b) => b.loc === node && b.navale === (kind === 'mare'))) continue;
-      const g = hostileGroups(s, node, kind);
+      const g = hostileGroups(s, all, kind);
       if (!g) continue;
       let [x, y] = g;
       // l'attaccante è chi si trova fuori dal proprio territorio o è arrivato per ultimo

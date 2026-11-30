@@ -1,5 +1,6 @@
 import './style.css';
 import { tick } from './core/sim';
+import { applySeaNames } from './core/map';
 import { createState } from './core/state';
 import type { GameState } from './core/types';
 import { MapView } from './render/mapview';
@@ -10,12 +11,13 @@ const SAVE_KEY = 'ecumene-salvataggio-v2';
 // giorni simulati al secondo per ciascuna velocità
 const DPS = [0, 2, 6, 15];
 
+let scenario = 'punica';
 const game: Game = {
   state: createState('roma'),
   speed: 0,
   started: false,
   start(nid: string) {
-    this.state = createState(nid);
+    this.state = createState(nid, undefined, scenario);
     this.started = true;
     this.speed = 0;
     menu.close();
@@ -31,6 +33,7 @@ const game: Game = {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return false;
       this.state = JSON.parse(raw) as GameState;
+      applySeaNames(this.state.nomiMari);
       this.started = true;
       this.speed = 0;
       return true;
@@ -48,7 +51,8 @@ const game: Game = {
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const view = new MapView(canvas, () => game.state);
 const app = new App(game, view);
-const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); view.mode = 'politico'; view.started = true; app.afterStart(); } });
+const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); view.mode = 'politico'; view.started = true; app.afterStart(); } },
+  (id) => { scenario = id; game.state = createState('nessuno', undefined, id); view.invalidate(); });
 menu.showMain();
 // accesso per il debug dalla console del browser
 (window as unknown as Record<string, unknown>).ecumene = { game, app, view, get menu() { return menu; } };
@@ -64,14 +68,15 @@ function frame(now: number) {
     while (acc >= 1 && n < 8) {
       tick(game.state);
       acc -= 1; n++;
-      if (game.speed === 0) { acc = 0; break; }
+      if (game.speed === 0) break;
     }
     if (acc > 2) acc = 0;
     const y = Math.floor(game.state.giorno / 360);
     if (y !== lastYear) { lastYear = y; game.save(); }
   }
   if (!game.started && !menu.selecting) { view.cam.x += dt * 8 / view.cam.scale; if (view.cam.x > 6500) view.cam.x = 1500; }
-  view.frac = game.speed > 0 ? acc : 0;
+  // in pausa le truppe restano esattamente dove sono (la frazione di giorno non si azzera)
+  view.frac = Math.min(acc, 0.999);
   view.draw(dt);
   uiT += dt;
   if (uiT > 0.2) { uiT = 0; app.update(); }
@@ -161,6 +166,7 @@ function handleClick(x: number, y: number, right: boolean) {
     return;
   }
   if (!right && app.peaceSelecting() && node && app.togglePeaceProvince(node)) return;
+  if (!right && app.panel?.k === 'diplo' && !app.peaceSelecting() && node && s.province[node] && app.diploPick(s.province[node].owner)) return;
   if (right) {
     const sel = s.armate.find((a) => a.id === view.selArmy);
     if (sel && sel.owner === s.giocatore) app.orderTo(sel.id, node);

@@ -30,7 +30,7 @@ interface Phys {
 }
 
 const W = MAP.width, H = MAP.height;
-const TILE = 512, MAX_TILES = 40;
+const TILE = 512, MAX_TILES = 56;
 const SEA_COL: Record<number, string> = { [-150]: '#86bcd8', [-1000]: '#649fc8', [-3000]: '#4c86b5' };
 const LAND_COL: Record<number, [string, string]> = {
   200: ['#cdd5a0', '#a9b483'], 500: ['#d8cf9c', '#b3a77a'], 1000: ['#ceb48a', '#a68d68'],
@@ -300,6 +300,7 @@ export class MapView {
   // firma dell'ultimo fotogramma: se nulla è cambiato il disegno viene saltato
   private lastSig = ''; private lastDyn = ''; private pending = true; private animated = false; private idleT = 0;
   fogVer = 0;
+  private shownVer = ''; private lastMode = '';
   fog = true; started = false;
   invalidate() { this.lastSig = ''; }
   draw(dt: number) {
@@ -310,7 +311,7 @@ export class MapView {
     const { ctx, dpr } = this;
     const sc = this.cam.scale;
     if (this.frameNo % 20 === 1) this.refreshPolitics(s);
-    if (!this.ver || this.frameNo % 12 === 0) this.refreshVersion(s);
+    if (!this.ver || this.frameNo % 12 === 0 || this.mode !== this.lastMode) { this.lastMode = this.mode; this.refreshVersion(s); }
     const sig = [this.cam.x.toFixed(2), this.cam.y.toFixed(2), sc.toFixed(5), this.w, this.h, this.hoverProv, this.selProv, this.selArmy,
       this.peaceSel ? this.peaceSel.selected.size + ':' + this.peaceSel.eligible.size : '', this.ver, this.mode, this.phys ? 1 : 0, this.fogVer].join('|');
     const dyn = s.giorno + '|' + s.armate.length + '|' + s.battaglie.length + '|' + this.frac.toFixed(2);
@@ -337,30 +338,28 @@ export class MapView {
     const vx0 = this.cam.x, vy0 = this.cam.y, vx1 = vx0 + this.w / sc, vy1 = vy0 + this.h / sc;
     const tx0 = Math.max(0, Math.floor(vx0 / tw)), tx1 = Math.min(Math.ceil(W / tw) - 1, Math.floor(vx1 / tw));
     const ty0 = Math.max(0, Math.floor(vy0 / tw)), ty1 = Math.min(Math.ceil(H / tw) - 1, Math.floor(vy1 / tw));
-    const ready: [number, number, string][] = [], missing: [number, number, string][] = [];
-    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      const key = `${L}:${tx}:${ty}`;
-      const tile = this.tiles.get(key);
-      (tile && tile.ver === this.ver ? ready : missing).push([tx, ty, key]);
-    }
+    // i tasselli sono legati alla versione della mappa: quella nuova si prepara mentre si continua a mostrare
+    // quella vecchia, e si passa alla nuova solo quando è completa (niente mosaico di colori diversi)
+    const vis: [number, number][] = [];
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) vis.push([tx, ty]);
+    const K = (v: string, tx: number, ty: number) => `${v}|${L}:${tx}:${ty}`;
+    const missing = vis.filter(([tx, ty]) => !this.tiles.has(K(this.ver, tx, ty)));
     const cx = (vx0 + vx1) / 2, cy = (vy0 + vy1) / 2;
     missing.sort((a, b) => Math.hypot((a[0] + 0.5) * tw - cx, (a[1] + 0.5) * tw - cy) - Math.hypot((b[0] + 0.5) * tw - cx, (b[1] + 0.5) * tw - cy));
     const t0 = performance.now();
     let made = 0;
-    for (const m of missing) {
+    for (const [tx, ty] of missing) {
       if (made > 0 && performance.now() - t0 > 9) break;
-      this.renderTile(s, L, m[0], m[1]);
+      this.renderTile(s, L, tx, ty);
       made++;
-      ready.push(m);
     }
     this.pending = made < missing.length;
-    // aree non ancora pronte: usa tasselli vecchi o di altri livelli
-    for (const [tx, ty, key] of missing) {
-      if (ready.some((r) => r[2] === key)) continue;
-      this.drawFallback([tx * tw, ty * tw, (tx + 1) * tw, (ty + 1) * tw], dev);
-    }
-    for (const [, , key] of ready) {
-      const tile = this.tiles.get(key)!;
+    if (!this.pending) this.shownVer = this.ver;
+    // versione da mostrare: la nuova se completa, altrimenti quella precedente dove disponibile
+    const useOld = this.shownVer !== this.ver;
+    for (const [tx, ty] of vis) {
+      const tile = (useOld ? this.tiles.get(K(this.shownVer, tx, ty)) : null) ?? this.tiles.get(K(this.ver, tx, ty));
+      if (!tile) { this.drawFallback([tx * tw, ty * tw, (tx + 1) * tw, (ty + 1) * tw], dev); continue; }
       tile.used = this.frameNo;
       ctx.drawImage(tile.c, tile.x0, tile.y0, tile.size + 0.75 / dev, tile.size + 0.75 / dev);
     }
@@ -396,7 +395,9 @@ export class MapView {
       if (tl.x0 >= r[2] || tl.y0 >= r[3] || tl.x0 + tl.size <= r[0] || tl.y0 + tl.size <= r[1]) continue;
       best.push(tl);
     }
-    // prima i più grossolani, poi i più dettagliati
+    // solo la versione mostrata (o la nuova), se ci sono; prima i più grossolani, poi i più dettagliati
+    const same = best.filter((t) => t.ver === this.shownVer || t.ver === this.ver);
+    if (same.length) best = same;
     best = best.sort((a, b) => a.ls - b.ls);
     for (const tl of best) {
       const ix0 = Math.max(r[0], tl.x0), iy0 = Math.max(r[1], tl.y0), ix1 = Math.min(r[2], tl.x0 + tl.size), iy1 = Math.min(r[3], tl.y0 + tl.size);
@@ -408,7 +409,7 @@ export class MapView {
   private renderTile(s: GameState, L: number, tx: number, ty: number) {
     const ls = 2 ** L, size = TILE / ls, x0 = tx * size, y0 = ty * size;
     const bb = [x0, y0, x0 + size, y0 + size];
-    const key = `${L}:${tx}:${ty}`;
+    const key = `${this.ver}|${L}:${tx}:${ty}`;
     let c = this.tiles.get(key)?.c ?? this.pool.pop();
     if (!c) { c = document.createElement('canvas'); c.width = c.height = TILE; }
     const g = c.getContext('2d')!;
@@ -539,7 +540,7 @@ export class MapView {
     if (!a.path.length || a.edgeDays <= 0) return [x0, y0];
     const [x1, y1] = nodePos(a.path[0]);
     if (Math.abs(x1 - x0) > W / 2) return [x0, y0];
-    const f = Math.min(1, (a.progress + this.frac) / a.edgeDays);
+    const f = Math.min(1, (a.progress + (a.battaglia ? 0 : this.frac)) / a.edgeDays);
     return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f];
   }
 

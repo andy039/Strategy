@@ -212,6 +212,54 @@ Object.assign(CULTURES, {
 });
 void genericheNomi;
 
+// ——— culture del 1490 ———
+const europea: Omit<CultureDef, 'nomiPersona'> = {
+  gruppo: 'europea',
+  nomi: { pesante: 'Fanti', leggera: 'Fanteria leggera', tiratori: 'Balestrieri', cavalleria: 'Cavalleria leggera', catafratti: 'Cavalieri', macchine: 'Bombarde' },
+  mod: { catafratti: { urto: 1.75, difesa: 1.4 } },
+  unita: ['pesante', 'leggera', 'tiratori', 'cavalleria', 'catafratti', 'macchine'],
+  modello: { pesante: 0.36, leggera: 0.14, tiratori: 0.2, cavalleria: 0.12, catafratti: 0.13, macchine: 0.05 },
+  mobilitazione: 0.02,
+};
+const islamica: Omit<CultureDef, 'nomiPersona'> = {
+  gruppo: 'islamica',
+  nomi: { pesante: 'Fanteria', leggera: 'Azab', tiratori: 'Arcieri', cavalleria: 'Cavalleria leggera', catafratti: 'Sipahi', macchine: 'Cannoni' },
+  mod: { tiratori: { tiro: 1.15 }, cavalleria: { aggiramento: 1.2 } },
+  unita: ['pesante', 'leggera', 'tiratori', 'cavalleria', 'catafratti', 'macchine'],
+  modello: { pesante: 0.28, leggera: 0.17, tiratori: 0.2, cavalleria: 0.2, catafratti: 0.11, macchine: 0.04 },
+  mobilitazione: 0.022,
+};
+const med = (base: Omit<CultureDef, 'nomiPersona'>, nomiPersona: string[], extra: Partial<CultureDef> = {}): CultureDef => ({ ...base, ...extra, nomiPersona });
+Object.assign(CULTURES, {
+  spagnola: med(europea, ['Ferdinando', 'Alfonso', 'Pedro', 'Juan', 'Enrique', 'Carlos', 'Diego', 'Rodrigo', 'Gonzalo', 'Fernando'], { nomi: { ...europea.nomi, pesante: 'Rodeleros', catafratti: 'Hombres de armas' } }),
+  portoghese: med(europea, ['João', 'Manuel', 'Afonso', 'Duarte', 'Pedro', 'Fernão', 'Vasco', 'Bartolomeu', 'Diogo']),
+  francese: med(europea, ['Luigi', 'Carlo', 'Francesco', 'Enrico', 'Filippo', 'Giovanni', 'Renato', 'Gastone', 'Pietro'], { nomi: { ...europea.nomi, catafratti: 'Gendarmi' } }),
+  inglese: med(europea, ['Enrico', 'Edoardo', 'Riccardo', 'Arturo', 'Tommaso', 'Guglielmo', 'Giovanni', 'Roberto'], { nomi: { ...europea.nomi, tiratori: 'Arcieri con arco lungo' }, mod: { tiratori: { tiro: 1.25 } } }),
+  scozzese: med(europea, ['Giacomo', 'Alessandro', 'Roberto', 'Davide', 'Archibaldo', 'Patrizio']),
+  irlandese: med(europea, ['Conn', 'Hugh', 'Gerald', 'Domhnall', 'Brian', 'Niall'], { nomi: { ...europea.nomi, pesante: 'Gallowglass', leggera: 'Kerne' }, mobilitazione: 0.035 }),
+  tedesca: med(europea, ['Federico', 'Massimiliano', 'Alberto', 'Giovanni', 'Ludovico', 'Sigismondo', 'Ottone', 'Enrico', 'Filippo', 'Ulrico'], { nomi: { ...europea.nomi, pesante: 'Lanzichenecchi' } }),
+  italiana: med(europea, ['Ludovico', 'Lorenzo', 'Galeazzo', 'Ferrante', 'Alfonso', 'Francesco', 'Giuliano', 'Agostino', 'Andrea', 'Cosimo', 'Ercole'], { nomi: { ...europea.nomi, pesante: 'Fanti', catafratti: 'Condottieri a cavallo' } }),
+  ungherese: med(europea, ['Mattia', 'Ladislao', 'Giovanni', 'Stefano', 'Béla', 'Andrea', 'Paolo'], { nomi: { ...europea.nomi, cavalleria: 'Ussari' } }),
+  polacca: med(europea, ['Casimiro', 'Giovanni Alberto', 'Alessandro', 'Sigismondo', 'Ladislao', 'Costantino'], { nomi: { ...europea.nomi, catafratti: 'Cavalleria pesante polacca' } }),
+  russa: med(europea, ['Ivan', 'Vasilij', 'Dmitrij', 'Jurij', 'Andrej', 'Boris', 'Daniil'], { nomi: { ...europea.nomi, pesante: 'Fanteria russa', cavalleria: 'Cavalleria dei boiari' }, mobilitazione: 0.025 }),
+  scandinava: med(europea, ['Giovanni', 'Cristiano', 'Sten', 'Svante', 'Erik', 'Olaf', 'Knut']),
+  balcanica: med(europea, ['Vlad', 'Stefano', 'Radu', 'Mircea', 'Bogdan', 'Petru']),
+  turca: med(islamica, ['Bayezid', 'Selim', 'Mehmed', 'Murad', 'Ahmed', 'Süleyman', 'Mustafa', 'Korkut'], { nomi: { ...islamica.nomi, pesante: 'Giannizzeri' }, mod: { pesante: { urto: 1.15, morale: 1.15 } } }),
+  araba_m: med(islamica, ['Muhammad', 'Ahmad', 'Ali', 'Hasan', 'Yusuf', 'Qaitbay', 'Abd Allah', 'Umar'], { nomi: { ...islamica.nomi, catafratti: 'Mamelucchi' } }),
+  persiana_m: med(islamica, ['Ya’qub', 'Ismail', 'Husayn', 'Rustam', 'Baysunghur', 'Shah Rukh', 'Murad'], { nomi: { ...islamica.nomi, catafratti: 'Qizilbash' } }),
+  nomade_m: { ...nomade, gruppo: 'nomade', mobilitazione: 0.05, nomiPersona: ['Muhammad', 'Dayan', 'Batu', 'Mahmud', 'Burunduq', 'Esen', 'Ahmad', 'Toqta'] },
+  cinese_m: { ...asiatica, gruppo: 'cinese', mobilitazione: 0.012, nomi: { ...asiatica.nomi, catafratti: 'Cavalleria corazzata', macchine: 'Cannoni' }, unita: [...asiatica.unita, 'macchine'], nomiPersona: ['Wang Shouren', 'Liu Jian', 'Li Dongyang', 'Xie Qian', 'Ma Wensheng', 'Qiu Jun', 'Wang Yue'] },
+  coreana_m: { ...asiatica, gruppo: 'coreana', mobilitazione: 0.02, nomiPersona: ['Yi Geuk-don', 'Kim Jong-jik', 'Seong Hyeon', 'Yun Pil-sang', 'Han Myeong-hoe'] },
+  giapponese_m: { ...asiatica, gruppo: 'giapponese', nomi: { pesante: 'Ashigaru', leggera: 'Ashigaru leggeri', tiratori: 'Arcieri', cavalleria: 'Samurai a cavallo', catafratti: 'Samurai' }, mobilitazione: 0.025, nomiPersona: ['Hosokawa Masamoto', 'Hōjō Sōun', 'Ōuchi Yoshioki', 'Takeda Nobutora', 'Uesugi Fusayoshi', 'Asakura Takakage'] },
+  sudest: { ...indiana, gruppo: 'sudest', mobilitazione: 0.025, nomi: { ...indiana.nomi, pesante: 'Fanteria', tiratori: 'Arcieri' }, nomiPersona: ['Lê Hiến', 'Ramathibodi', 'Minkhaung', 'Mahmud', 'Bolkiah', 'Thommo', 'Visoun'] },
+  indiana_m: { ...indiana, mobilitazione: 0.02, nomi: { ...indiana.nomi, macchine: 'Cannoni' }, unita: [...indiana.unita, 'macchine'], nomiPersona: ['Sikandar', 'Mahmud', 'Narasimha', 'Purushottama', 'Raimal', 'Ghiyas', 'Ibrahim', 'Krishna'] },
+  africana_m: { ...libica, gruppo: 'africana', mobilitazione: 0.035, nomiPersona: ['Askia', 'Mahmud', 'Ali', 'Ozolua', 'Nzinga', 'Mutota', 'Musa', 'Idris'] },
+  etiope_m: { ...libica, gruppo: 'etiope', mobilitazione: 0.03, nomiPersona: ['Eskender', 'Na’od', 'Lebna Dengel', 'Zara Yaqob', 'Amda Seyon'] },
+  azteca: { ...tribaleGen, gruppo: 'mesoamericana', nomi: { pesante: 'Guerrieri aquila', leggera: 'Guerrieri giaguaro', tiratori: 'Arcieri e frombolieri' }, mobilitazione: 0.04, nomiPersona: ['Moctezuma', 'Tizoc', 'Cuitláhuac', 'Cuauhtémoc', 'Nezahualpilli', 'Tlacaélel'] },
+  inca: { ...tribaleGen, gruppo: 'andina', nomi: { pesante: 'Guerrieri con mazza', leggera: 'Frombolieri andini', tiratori: 'Arcieri dell’Amazzonia' }, mobilitazione: 0.04, nomiPersona: ['Huayna Cápac', 'Atahualpa', 'Huáscar', 'Manco', 'Rumiñahui', 'Quizquiz'] },
+  nativa: { ...tribaleGen, gruppo: 'amerindiana', nomiPersona: ['Hiawatha', 'Deganawida', 'Lupo Grigio', 'Aquila Rossa', 'Orso Nero'] },
+});
+
 // Nazioni con accesso agli elefanti da guerra all'inizio.
 export const ELEPHANT_NATIONS = ['cartagine', 'egitto', 'seleucidi', 'epiro', 'maurya', 'kalinga', 'chola', 'pandya', 'chera', 'anuradhapura', 'mon'];
 

@@ -1,8 +1,9 @@
-import { NATIONS, START_ALLIANCES, START_VASSALS, START_WARS, type NationDef } from '../data/world264';
+import { NATIONS, START_ALLIANCES, START_VASSALS, START_WARS, START_YEAR, type NationDef } from '../data/world264';
+import { ALLIANCES_1490, FLEETS_1490, NAMES_1490, NATIONS_1490, SEAS_1490, VASSALS_1490, WARS_1490, type Nation1490 } from '../data/world1490';
 import { WORLD_NATIONS } from '../data/world_extra';
 import { BENI_LIST, LEGGI, START_LEVEL, TECH, TECHS, type Bene } from './content';
 import { cultureOf, ELEPHANT_NATIONS, type ShipType, type Terreno, type UnitType } from './defs';
-import { MAP, MS, terrainOf } from './map';
+import { applySeaNames, haversine, MAP, MS, terrainOf } from './map';
 import type { Army, GameState, Generale, Nation, Persona, Province, Ships, Units } from './types';
 import { clamp, pick, rand } from './util';
 import { mv } from './mods';
@@ -117,22 +118,86 @@ export function pickBene(p: { id: string; terreno: Terreno; pop: number }): Bene
 
 export const FREE = 'nessuno';
 
-export function createState(giocatore: string, seed = Date.now() % 2147483647): GameState {
+// ——— scenario del 1490: confini dai punti d'ancoraggio, nomi dell'epoca ———
+interface Scen { defs: NationDef[]; owners: Record<string, string>; cult: Record<string, string>; names: Record<string, { citta?: string; nome?: string }>; src: Record<string, Nation1490> }
+let SCEN_1490: Scen | null = null;
+function scen1490(): Scen {
+  if (SCEN_1490) return SCEN_1490;
+  const owners: Record<string, string> = {};
+  for (const p of MAP.provinces) {
+    let best = 1, who = '';
+    for (const n of NATIONS_1490) for (const [lon, lat, r] of n.anchors) {
+      if (Math.abs(lat - p.clat) * 111 > r) continue;
+      const d = haversine(lon, lat, p.clon, p.clat) / r;
+      if (d < best) { best = d; who = n.id; }
+    }
+    if (who) owners[p.id] = who;
+  }
+  const near = (lon: number, lat: number, filter?: (id: string) => boolean) => {
+    let best = Infinity, id = '';
+    for (const p of MAP.provinces) {
+      if (filter && !filter(p.id)) continue;
+      const d = haversine(lon, lat, p.clon, p.clat);
+      if (d < best) { best = d; id = p.id; }
+    }
+    return { id, d: best };
+  };
+  const defs: NationDef[] = [];
+  for (const n of NATIONS_1490) {
+    if (!Object.values(owners).includes(n.id)) continue;
+    const cap = near(n.cap[0], n.cap[1], (id) => owners[id] === n.id).id;
+    defs.push({ id: n.id, nome: n.nome, colore: n.colore, governo: n.governo as NationDef['governo'], cultura: n.cultura, capitale: cap, dinastia: n.dinastia, sovrano: n.sovrano, erede: n.erede });
+  }
+  const names: Scen['names'] = {};
+  for (const [lon, lat, citta, nome] of NAMES_1490) {
+    const { id, d } = near(lon, lat);
+    if (d > 260) continue;
+    names[id] ??= {};
+    if (!names[id].citta) names[id].citta = citta;
+    if (nome && !names[id].nome) names[id].nome = nome;
+  }
+  SCEN_1490 = { defs, owners, cult: Object.fromEntries(NATIONS_1490.map((n) => [n.id, n.cultura])), names, src: Object.fromEntries(NATIONS_1490.map((n) => [n.id, n])) };
+  return SCEN_1490;
+}
+// tecnologie iniziali nel 1490: tutto fino al livello della nazione, metà del livello stesso (niente navigazione oceanica salvo eccezioni)
+function startTechs1490(s: GameState, n: Nation1490): string[] {
+  const no = new Set(['nav_oceanica', 'colonie']);
+  const ids = TECHS.filter((t) => t.tier < n.livello && !no.has(t.id)).map((t) => t.id);
+  for (const t of TECHS) if (t.tier === n.livello && !no.has(t.id) && rand(s) < 0.5) ids.push(t.id);
+  return withPrereqs([...ids.filter((id) => TECH[id].req.every((r) => !no.has(r))), ...(n.extra ?? [])]);
+}
+export function startYearOf(s: GameState) { return s.anno0 ?? START_YEAR; }
+
+export function createState(giocatore: string, seed = Date.now() % 2147483647, scenario = 'punica'): GameState {
   const s: GameState = {
     giorno: 0, seed, giocatore, province: {}, nazioni: {}, armate: [], battaglie: [], guerre: [], eventi: [], log: [], nextId: 1, guerreFuture: [],
+    scenario, anno0: scenario === '1490' ? 1490 : START_YEAR,
   };
-  const defs = [...NATIONS, ...WORLD_NATIONS];
-  const owners = new Set(MAP.provinces.map((p) => p.owner));
+  const sc = scenario === '1490' ? scen1490() : null;
+  if (sc) { s.scoperte = { america: false }; s.nomiMari = SEAS_1490; }
+  applySeaNames(s.nomiMari);
+  const defs = sc ? sc.defs : [...NATIONS, ...WORLD_NATIONS];
+  const owners = new Set(sc ? Object.values(sc.owners) : MAP.provinces.map((p) => p.owner));
   for (const m of MAP.provinces) {
-    const owner = defs.some((d) => d.id === m.owner) ? m.owner : FREE;
+    const own0 = sc ? sc.owners[m.id] ?? FREE : m.owner;
+    const owner = defs.some((d) => d.id === own0) ? own0 : FREE;
     const terreno = terrainOf(m.id);
+    // nel 1490 la popolazione mondiale è circa due volte e mezzo quella dell'antichità
+    const pop = sc ? Math.round(m.pop * (m.clon < -28 ? 2.4 : 2.6)) : m.pop;
+    const nm = sc?.names[m.id];
     const p: Province = {
-      id: m.id, nome: m.nome, citta: m.citta || m.nome, owner, controller: owner, cultura: m.cultura, pop: m.pop, popMax: Math.round(m.pop * 1.7),
+      id: m.id, nome: nm?.nome ?? m.nome, citta: nm?.citta ?? (m.citta || m.nome), owner, controller: owner,
+      cultura: sc && owner !== FREE ? sc.cult[owner] : m.cultura, pop, popMax: Math.round(pop * 1.7),
       malcontento: 5, edifici: {}, terreno, costiera: m.seas.length > 0, capitale: false, guarnigione: 0, rivendicazioni: owner === FREE ? [] : [owner],
       bene: 'grano', focus: 'nessuno',
     };
     p.bene = pickBene(p);
-    if (owner !== FREE) {
+    if (owner !== FREE && sc) {
+      // città medievali: mura, mercati e porti più diffusi
+      if (p.pop >= 300) { p.edifici.mura = 2; p.edifici.mercato = 1; p.edifici.fattorie = 1; }
+      else if (p.pop >= 120) { p.edifici.mura = 1; if (rand(s) < 0.5) p.edifici.mercato = 1; }
+      if (p.costiera && p.pop >= 80) p.edifici.porto = 1;
+    } else if (owner !== FREE) {
       if (p.pop >= 200) { p.edifici.mura = 1; p.edifici.mercato = 1; }
       else if (p.pop >= 120 && rand(s) < 0.5) p.edifici.mura = 1;
       if (p.costiera && ['greca', 'punica', 'fenicia'].includes(p.cultura) && p.pop >= 50) p.edifici.porto = 1;
@@ -148,7 +213,7 @@ export function createState(giocatore: string, seed = Date.now() % 2147483647): 
     fenicia: { porto: 2, mura: 2 }, giudea: { tempio: 2, mura: 1 }, menfi: { tempio: 2 }, pataliputra: { mura: 3, mercato: 2, biblioteca: 1 },
     xianyang: { mura: 2, mercato: 1 }, linzi: { mercato: 2, biblioteca: 1 }, handan: { mura: 2 }, meroe: { tempio: 2 }, marib: { mercato: 2 },
   };
-  for (const [id, e] of Object.entries(special)) if (s.province[id]) Object.assign(s.province[id].edifici, e);
+  if (!sc) for (const [id, e] of Object.entries(special)) if (s.province[id]) Object.assign(s.province[id].edifici, e);
 
   // terre libere
   s.nazioni[FREE] = {
@@ -166,11 +231,11 @@ export function createState(giocatore: string, seed = Date.now() % 2147483647): 
       sovrano: makePersona(s, d.cultura, d.sovrano.eta, d.sovrano.tratti ?? [], d.sovrano.nome),
       erede: d.erede ? makePersona(s, d.cultura, d.erede.eta, [], d.erede.nome) : null,
       regnanti: {}, oro: 0, sapere: 0, stabilita: 60, manodopera: 0, stanchezza: 0, tasse: 1,
-      tech: startTechs(s, d), ricerca: null, ricercaM: null, progC: 0, progM: 0, quotaMil: 0.4,
+      tech: sc ? startTechs1490(s, sc.src[d.id]) : startTechs(s, d), ricerca: null, ricercaM: null, progC: 0, progM: 0, quotaMil: 0.4,
       leggi: Object.fromEntries(Object.entries(LEGGI).map(([k, v]) => [k, v.default])), leggiDa: {},
       consiglio: { cancelliere: null, tesoriere: null, maresciallo: null, sacerdote: null }, famiglia: [], beni: emptyBeni(),
       opinione: {}, alleati: [], signore: null, tregue: {}, generali: [], prestigio: 0, viva: true,
-      elefanti: ELEPHANT_NATIONS.includes(d.id),
+      elefanti: ELEPHANT_NATIONS.includes(d.id) || (!!sc && ['indiana_m', 'sudest'].includes(d.cultura)),
     };
     if (n.governo === 'oligarchia' || n.governo === 'repubblica' || n.governo === 'lega' || n.governo === 'teocrazia') {
       if (n.governo !== 'teocrazia') n.elezione = 300 + Math.floor(rand(s) * 360);
@@ -217,16 +282,21 @@ export function createState(giocatore: string, seed = Date.now() % 2147483647): 
     const arr = s.armate.filter((a) => a.owner === owner && a.kind === 'terra');
     if (arr[idx] && s.province[loc]) arr[idx].loc = loc;
   };
-  place('roma', 1, 'messana'); place('cartagine', 1, 'akragas'); place('macedonia', 1, 'corinto'); place('seleucidi', 1, 'cilicia');
-  place('siracusa', 0, 'catana');
-  for (const [o, loc, t, n] of STATIC_FLEETS) if (s.nazioni[o] && MS[loc]) s.armate.push(newFleet(s, o, loc, { [t]: n }));
+  if (!sc) {
+    place('roma', 1, 'messana'); place('cartagine', 1, 'akragas'); place('macedonia', 1, 'corinto'); place('seleucidi', 1, 'cilicia');
+    place('siracusa', 0, 'catana');
+  }
+  for (const [o, loc, t, n] of sc ? FLEETS_1490 : STATIC_FLEETS) if (s.nazioni[o] && MS[loc]) s.armate.push(newFleet(s, o, loc, { [t]: n }));
 
   // diplomazia
-  for (const [a, b] of START_ALLIANCES) addAlliance(s, a, b);
-  for (const [v, o] of START_VASSALS) { if (s.nazioni[v] && s.nazioni[o]) s.nazioni[v].signore = o; }
+  for (const [a, b] of sc ? ALLIANCES_1490 : START_ALLIANCES) addAlliance(s, a, b);
+  for (const [v, o] of sc ? VASSALS_1490 : START_VASSALS) { if (s.nazioni[v] && s.nazioni[o]) s.nazioni[v].signore = o; }
   // le guerre storiche scoppiano dopo qualche mese: c'è tempo per prepararsi
-  const delays: Record<string, number> = { 'Prima guerra punica': 200, 'Guerra cremonidea': 150 };
-  for (const w of START_WARS) s.guerreFuture.push({ giorno: delays[w.nome] ?? 180, nome: w.nome, att: [...w.att], dif: [...w.dif] });
+  if (sc) for (const w of WARS_1490) { if (w.att.every((x) => s.nazioni[x]) && w.dif.every((x) => s.nazioni[x])) s.guerreFuture.push({ giorno: w.giorno, nome: w.nome, att: [...w.att], dif: [...w.dif] }); }
+  else {
+    const delays: Record<string, number> = { 'Prima guerra punica': 200, 'Guerra cremonidea': 150 };
+    for (const w of START_WARS) s.guerreFuture.push({ giorno: delays[w.nome] ?? 180, nome: w.nome, att: [...w.att], dif: [...w.dif] });
+  }
   for (const n of Object.values(s.nazioni)) for (const m of Object.values(s.nazioni)) {
     if (n.id === m.id || n.libera || m.libera) continue;
     let o = 0;
@@ -236,7 +306,7 @@ export function createState(giocatore: string, seed = Date.now() % 2147483647): 
     if (s.guerreFuture.some((w) => (w.att.includes(n.id) && w.dif.includes(m.id)) || (w.dif.includes(n.id) && w.att.includes(m.id)))) o -= 40;
     n.opinione[m.id] = o;
   }
-  if (s.province.messana) s.province.messana.rivendicazioni.push('cartagine');
+  if (!sc && s.province.messana) s.province.messana.rivendicazioni.push('cartagine');
   return s;
 }
 

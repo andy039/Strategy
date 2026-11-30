@@ -377,24 +377,9 @@ select { font: inherit; color: var(--text); background: rgba(30,41,59,.9); borde
 .layers { background: rgba(13, 20, 35, 0.97); }
 .select-hint { width: min(440px, calc(100vw - 24px)); }
 
-/* ——— barra superiore su una sola riga (telefono in verticale) ——— */
-.spd.cyc, .clock .date-s { display: none; }
-@media (max-width: 760px) and (min-height: 521px) {
-  .topbar { flex-wrap: nowrap; gap: 6px; }
-  .nation-chip { flex: none; padding: 5px; }
-  .nation-chip > div:last-child { display: none; }
-  .resources { order: 0; flex: 1 1 auto; flex-basis: auto; padding: 2px 3px; }
-  .res { padding: 5px 6px; gap: 5px; }
-  .res .d { display: none; }
-  .res .bar { display: none; }
-  .clock { padding: 3px 4px 3px 8px; gap: 3px; flex: none; }
-  .clock .date { display: none; }
-  .clock .date-s { display: block; font: 600 11px/1.15 var(--head); text-align: right; padding-right: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .spd:not(.pause):not(.cyc) { display: none; }
-  .spd.cyc { display: flex; align-items: center; justify-content: center; gap: 1px; width: 34px; }
-  .spd.cyc svg { width: 12px; height: 12px; }
-  .spd.cyc b { font-size: 12px; }
-  .spd, .iconbtn { width: 30px; height: 30px; }
-  .tree { inset: 62px 6px 64px 6px; }
-  .iconbtn.save { display: none; }
+
+/* sui dispositivi touch niente sfocatura dietro i pannelli: costa molto mentre la mappa e le tendine si muovono */
+@media (pointer: coarse) {
+  .glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(13, 20, 35, 0.96); }
 }
+.panel, .ccard { will-change: transform; }

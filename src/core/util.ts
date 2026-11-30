@@ -15,7 +15,7 @@ export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b
 
 export function dateParts(giorno: number, startYear: number) {
   const anno0 = startYear + Math.floor(giorno / 360);
-  const anno = anno0 >= 0 ? anno0 + 1 : anno0; // nessun anno zero
+  const anno = startYear < 0 && anno0 >= 0 ? anno0 + 1 : anno0; // nessun anno zero
   const mese = Math.floor((giorno % 360) / 30);
   const g = (giorno % 30) + 1;
   return { anno, mese, g };

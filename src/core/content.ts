@@ -42,15 +42,18 @@ export function addMods(a: Mods, b: Mods, k = 1): Mods {
 }
 
 // ——— Ere ———
-export const ERE = ['Antichità', 'Età classica', 'Tarda antichità', 'Alto Medioevo'];
-export const tierEra = (tier: number) => (tier <= 2 ? 0 : tier <= 4 ? 1 : tier === 5 ? 2 : 3);
+export const ERE = ['Antichità', 'Età classica', 'Tarda antichità', 'Alto Medioevo', 'Basso Medioevo', 'Rinascimento', 'Età moderna', 'Età industriale', 'Età contemporanea', 'Era dell’informazione'];
+// livello (colonna dell'albero) → era
+const TIER_ERA = [0, 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9];
+export const tierEra = (tier: number) => TIER_ERA[Math.min(tier, TIER_ERA.length - 1)];
+export const MAX_TIER = TIER_ERA.length - 1;
 
 // ——— Tecnologie ———
 export interface TechDef {
   id: string; nome: string; ramo: 'civile' | 'militare'; tier: number; req: string[]; descr?: string;
   eff: Mods; sblocca?: { edifici?: Edificio[]; unita?: UnitType[]; tattiche?: Tattica[]; governi?: string[]; navi?: string[] };
 }
-const COST = [60, 110, 170, 260, 380, 540, 760, 1050];
+const COST = [60, 110, 170, 260, 380, 540, 760, 1050, 1400, 1800, 2300, 2900, 3600, 4400, 5300, 6300, 7400, 8600, 10000, 11500];
 export const techCost = (t: TechDef) => COST[t.tier];
 const C = (id: string, nome: string, tier: number, req: string[], eff: Mods, sblocca?: TechDef['sblocca'], descr?: string): TechDef => ({ id, nome, ramo: 'civile', tier, req, eff, sblocca, descr });
 const M = (id: string, nome: string, tier: number, req: string[], eff: Mods, sblocca?: TechDef['sblocca'], descr?: string): TechDef => ({ id, nome, ramo: 'militare', tier, req, eff, sblocca, descr });
@@ -142,6 +145,79 @@ export const TECHS: TechDef[] = [
   M('cav_feudale', 'Cavalleria feudale', 7, ['staffa'], { urto: { catafratti: 0.25 } }),
   M('picche', 'Quadrati di picchieri', 7, ['legioni_rif'], { difesa: { pesante: 0.2 } }),
   M('arco_lungo', 'Arco lungo', 7, ['balestra'], { tiro: { tiratori: 0.2 } }),
+
+  // ——— Basso Medioevo (8-9) ———
+  C('universita', 'Università', 8, ['scolastica'], { sapere: 0.25 }),
+  C('banche_mercantili', 'Banche mercantili', 8, ['lettere_cambio'], { commercio: 0.15, tasse: 0.08 }),
+  C('comuni', 'Comuni e statuti cittadini', 8, ['codice', 'gilde'], { stabilita: 3, tasse: 0.05 }, { governi: ['repubblica', 'oligarchia'] }),
+  C('tre_campi', 'Rotazione triennale', 8, ['aratro_pesante'], { crescita: 0.15, beni: 0.1 }),
+  C('partita_doppia', 'Partita doppia', 9, ['banche_mercantili'], { tasse: 0.1, mantenimento: -0.05 }),
+  C('portolani', 'Portolani e carte nautiche', 8, ['bussola'], { navale: 0.1, commercio: 0.1, movimento: 0.05 }),
+  C('nav_oceanica', 'Navigazione oceanica', 9, ['portolani'], { navale: 0.15, commercio: 0.1 }, undefined, 'Caravelle e astrolabio: permette di attraversare gli oceani e fondare colonie oltremare'),
+  C('stato_centrale', 'Monarchia centralizzata', 9, ['comuni', 'feudalesimo'], { tasse: 0.1, stabilita: 3, straniero: -0.15 }),
+  M('polvere', 'Polvere da sparo', 8, ['trabucco'], { assedio: 0.3, tiro: { macchine: 0.4 } }),
+  M('armatura_piastre', 'Armatura a piastre', 8, ['cav_feudale'], { difesa: { catafratti: 0.25, pesante: 0.1 } }),
+  M('svizzeri', 'Fanterie a quadrato', 8, ['picche'], { difesa: { pesante: 0.2 }, morale: 0.05 }),
+  M('bombarde', 'Bombarde', 9, ['polvere'], { assedio: 0.4, tiro: { macchine: 0.3 } }),
+  M('archibugio', 'Archibugio', 9, ['polvere', 'arco_lungo'], { tiro: { tiratori: 0.3 } }),
+  M('caracca', 'Caracca', 9, ['fuoco_greco'], { navale: 0.25 }),
+  // ——— Rinascimento (10-11) ———
+  C('stampa', 'Stampa a caratteri mobili', 10, ['universita', 'carta'], { sapere: 0.3, stabilita: 1 }),
+  C('umanesimo', 'Umanesimo', 11, ['stampa'], { prestigio: 15, diplomazia: 10 }),
+  C('compagnie_commercio', 'Compagnie commerciali', 10, ['partita_doppia', 'nav_oceanica'], { commercio: 0.25 }),
+  C('colonie', 'Amministrazione coloniale', 10, ['nav_oceanica', 'stato_centrale'], { straniero: -0.25, tasse: 0.05 }, undefined, 'Le colonie costano e durano meno'),
+  C('metodo_scientifico', 'Metodo scientifico', 11, ['stampa', 'portolani'], { sapere: 0.35 }),
+  C('borsa', 'Borsa valori', 11, ['compagnie_commercio'], { tasse: 0.1, commercio: 0.15 }),
+  C('ambasciate', 'Diplomazia moderna', 12, ['umanesimo', 'diplomazia_perm'], { diplomazia: 20 }),
+  M('tercio', 'Tercio', 10, ['svizzeri', 'archibugio'], { urto: { pesante: 0.15 }, difesa: { pesante: 0.15 }, tiro: { pesante: 0.3 } }),
+  M('fortezza_bastioni', 'Fortezze a bastioni', 10, ['bombarde', 'castelli'], { fortezza: 0.5 }),
+  M('galeone', 'Galeone', 10, ['caracca', 'nav_oceanica'], { navale: 0.3 }),
+  M('moschetto', 'Moschetto', 11, ['tercio'], { tiro: { tiratori: 0.3, pesante: 0.2 } }),
+  M('artiglieria_campo', 'Artiglieria da campo', 11, ['bombarde'], { tiro: { macchine: 0.5 } }),
+  M('dragoni', 'Dragoni', 11, ['archibugio', 'armatura_piastre'], { tiro: { cavalleria: 0.3 }, urto: { cavalleria: 0.1 } }),
+  // ——— Età moderna (12-13) ———
+  C('assolutismo', 'Assolutismo', 12, ['stato_centrale', 'borsa'], { tasse: 0.1, stabilita: 4 }, { governi: ['impero'] }),
+  C('rivoluzione_agricola', 'Rivoluzione agricola', 12, ['tre_campi', 'metodo_scientifico'], { crescita: 0.3, popMax: 0.2, beni: 0.15 }),
+  C('illuminismo', 'Illuminismo', 12, ['metodo_scientifico', 'umanesimo'], { sapere: 0.3, malcontento: -3 }),
+  C('banca_centrale', 'Banca centrale', 13, ['borsa', 'assolutismo'], { tasse: 0.12, mantenimento: -0.05 }),
+  C('costituzione', 'Costituzione', 13, ['illuminismo'], { stabilita: 5, straniero: -0.2 }, { governi: ['repubblica'] }),
+  M('fucile_baionetta', 'Fucile e baionetta', 12, ['moschetto'], { urto: { pesante: 0.2 }, tiro: { pesante: 0.2, tiratori: 0.2 } }),
+  M('vascello_linea', 'Vascello di linea', 12, ['galeone'], { navale: 0.4 }),
+  M('stato_maggiore', 'Stato maggiore', 13, ['spionaggio', 'artiglieria_campo'], { generale: 1, morale: 0.08 }),
+  M('leva_massa', 'Leva di massa', 13, ['fucile_baionetta', 'leva'], { manodopera: 0.5, costoUnita: -0.1 }),
+  // ——— Età industriale (14-15) ———
+  C('vapore', 'Macchina a vapore', 14, ['rivoluzione_agricola', 'illuminismo'], { beni: 0.35, commercio: 0.1 }),
+  C('ferrovie', 'Ferrovie', 15, ['vapore'], { movimento: 0.3, rifornimento: 0.3, commercio: 0.15 }),
+  C('vaccini', 'Vaccini e igiene', 15, ['illuminismo', 'medicina'], { crescita: 0.3, popMax: 0.3, attrito: -0.2 }),
+  C('telegrafo', 'Telegrafo', 15, ['vapore'], { stabilita: 3, diplomazia: 10, generale: 1 }),
+  C('istruzione', 'Istruzione pubblica', 14, ['costituzione', 'stampa'], { sapere: 0.35, malcontento: -2 }),
+  M('fucile_retrocarica', 'Fucile a retrocarica', 15, ['fucile_baionetta', 'vapore'], { tiro: { pesante: 0.35, tiratori: 0.3, leggera: 0.3 } }),
+  M('corazzata', 'Corazzata a vapore', 15, ['vascello_linea', 'vapore'], { navale: 0.6 }),
+  M('mitragliatrice', 'Mitragliatrice', 16, ['fucile_retrocarica'], { tiro: { tiratori: 0.6 }, difesa: { pesante: 0.3 } }),
+  M('artiglieria_pesante', 'Artiglieria pesante', 16, ['artiglieria_campo', 'ferrovie'], { tiro: { macchine: 0.6 }, assedio: 0.5 }),
+  // ——— Età contemporanea (16-17) ———
+  C('elettricita', 'Elettricità', 16, ['telegrafo'], { beni: 0.3, sapere: 0.2 }),
+  C('petrolio', 'Petrolio e motore a scoppio', 16, ['ferrovie'], { movimento: 0.25, beni: 0.2 }),
+  C('stato_sociale', 'Stato sociale', 16, ['istruzione', 'vaccini'], { malcontento: -8, stabilita: 5, tasse: -0.05 }),
+  C('antibiotici', 'Antibiotici', 17, ['vaccini', 'elettricita'], { crescita: 0.3, popMax: 0.4, attrito: -0.3 }),
+  C('radio', 'Radio e propaganda', 17, ['elettricita'], { stabilita: 4, morale: 0.05 }),
+  M('carro_armato', 'Carro armato', 17, ['petrolio', 'mitragliatrice'], { urto: { catafratti: 0.8 }, difesa: { catafratti: 0.8 } }),
+  M('aviazione', 'Aviazione militare', 17, ['petrolio'], { tiro: { macchine: 0.5 }, generale: 1 }),
+  M('portaerei', 'Portaerei', 18, ['corazzata', 'aviazione'], { navale: 0.8 }),
+  M('guerra_lampo', 'Guerra di movimento', 18, ['carro_armato', 'radio'], { movimento: 0.25, urto: { cavalleria: 0.5, catafratti: 0.3 } }),
+  M('atomica', 'Bomba atomica', 18, ['aviazione', 'elettricita'], { prestigio: 40, diplomazia: -15, morale: 0.1 }, undefined, 'Deterrenza: le altre potenze esitano ad attaccare'),
+  // ——— Era dell'informazione (18-19) ———
+  C('computer', 'Computer', 18, ['elettricita', 'istruzione'], { sapere: 0.4, tasse: 0.05 }),
+  C('rivoluzione_verde', 'Rivoluzione verde', 18, ['antibiotici', 'petrolio'], { crescita: 0.3, beni: 0.3, popMax: 0.3 }),
+  C('globalizzazione', 'Globalizzazione', 19, ['computer', 'banca_centrale'], { commercio: 0.4 }),
+  C('internet', 'Internet', 19, ['computer'], { sapere: 0.5, commercio: 0.2, stabilita: -2 }),
+  C('energie_rinnovabili', 'Energie rinnovabili', 19, ['rivoluzione_verde', 'computer'], { beni: 0.3, stabilita: 3 }),
+  C('intelligenza_artificiale', 'Intelligenza artificiale', 19, ['computer', 'metodo_scientifico'], { sapere: 0.6, tasse: 0.1 }),
+  M('missili', 'Missili guidati', 19, ['atomica', 'computer'], { tiro: { macchine: 0.8, tiratori: 0.4 } }),
+  M('elicotteri', 'Elicotteri d’assalto', 19, ['guerra_lampo', 'aviazione'], { urto: { cavalleria: 0.6 }, movimento: 0.15 }),
+  M('forze_speciali', 'Forze speciali', 19, ['stato_maggiore', 'guerra_lampo'], { urto: { leggera: 0.6 }, morale: 0.1 }),
+  M('satelliti', 'Satelliti e radar', 19, ['atomica', 'computer'], { generale: 2, navale: 0.3 }, undefined, 'In futuro: amplierà il raggio di vista delle truppe'),
+  M('droni', 'Droni', 19, ['computer', 'aviazione'], { tiro: { macchine: 0.6, tiratori: 0.3 }, attrito: -0.2 }),
 ];
 export const TECH: Record<string, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t]));
 export const BASE_TACTICS: Tattica[] = ['assalto', 'difesa'];
@@ -165,6 +241,13 @@ export const GOVERNI: Record<string, GovDef> = {
   lega: { nome: 'Lega di città', titolo: 'Stratego', succ: 'elettiva', mandato: 360, descr: 'Una federazione di città con uno stratego eletto ogni anno.', mods: { commercio: 0.1, manodopera: -0.05, diplomazia: 10 } },
   tribale: { nome: 'Confederazione tribale', titolo: 'Capo', succ: 'tribale', descr: 'I clan scelgono il capo più forte. Molti guerrieri, poche entrate.', mods: { manodopera: 0.3, tasse: -0.3, sapere: -0.25 } },
 };
+
+// titoli dei capi di Stato nell'età moderna
+const TITOLI_MODERNI: Record<string, string> = { repubblica: 'Gonfaloniere', oligarchia: 'Doge', lega: 'Landamano', teocrazia: 'Pontefice', tribale: 'Khan', tirannide: 'Signore' };
+export function govTitle(gov: string, scenario?: string) {
+  if (scenario === '1490' && TITOLI_MODERNI[gov]) return TITOLI_MODERNI[gov];
+  return GOVERNI[gov]?.titolo ?? 'Capo';
+}
 
 // ——— Leggi ———
 export interface LawOpt { nome: string; descr: string; mods: Mods }

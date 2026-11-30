@@ -1,6 +1,6 @@
 import { bestDemand, describeTerms } from '../ai/ai';
 import { EDIFICI, EDIFICI_LIST, SHIPS, TATTICHE, TERRAIN, TRATTI, UNITS, type Edificio, type ShipType, type Tattica, type UnitType } from '../core/defs';
-import { BENI, BENI_LIST, ERE, FOCUS, GOVERNI, LEGGI, RUOLI, TECH, TECHS, describeMods, techCost, tierEra, type Bene, type TechDef } from '../core/content';
+import { BENI, BENI_LIST, ERE, FOCUS, GOVERNI, govTitle, LEGGI, MAX_TIER, RUOLI, TECH, TECHS, describeMods, techCost, tierEra, type Bene, type TechDef } from '../core/content';
 import { bumpMods, unlockedTactics } from '../core/mods';
 import {
   budget, buildShips, buildingCost, buildingMax, canBuild, canBuildShips, canRecruit, provinceKnowledge, provinceTax, provinceTrade, recruit, recruitCost, recruitableUnits, startBuilding,
@@ -10,19 +10,18 @@ import {
   appoint, canChangeLaw, canReform, changeLaw, councilCandidates, designateHeir, dismiss, isHereditary, reformCost, reformGovernment, rulerLeads,
 } from '../core/politics';
 import { ask as askEvent } from '../core/sim';
-import { availableTechs, canColonize, colonize, colonyCost, eraOf, goodsFlow, provinceGoods } from '../core/economy';
+import { availableTechs, canColonize, colonize, colonyCost, eraOf, goodsFlow, overseas, provinceGoods } from '../core/economy';
 import {
-  armyStrength, disband, lastBattles, mergeArmies, nodeName, orderMove, pathDays, sameSide, splitArmy, unitName,
+  armyStrength, disband, lastBattles, mergeArmies, nodeName, orderMove, pathDays, sameSide, shipName, splitArmy, unitName,
 } from '../core/military';
 import {
   aiAcceptsPeace, annexCost, annexVassal, canDeclareWar, declareWar, demandVassal, leaveWar, makePeace, nationPop, nationPower, neighborsOf,
   proposeAlliance, provincesOf, sendGift, termsCost, warScore, type PeaceTerms,
 } from '../core/politics';
 import { resolveEvent } from '../core/sim';
-import { atWar, breakAlliance, fortLevel, makeGenerale, manpowerMax, newArmy, warsOf } from '../core/state';
+import { atWar, breakAlliance, fortLevel, makeGenerale, manpowerMax, newArmy, startYearOf, warsOf } from '../core/state';
 import type { Army, Battle, GameState, Nation, Persona, Units, War } from '../core/types';
-import { clamp, fmtMen, formatDate, totalMen, totalShips } from '../core/util';
-import { START_YEAR } from '../data/world264';
+import { clamp, fmtMen, formatDate, formatYear, totalMen, totalShips } from '../core/util';
 import { ICON } from '../render/icons';
 import { nodePos, type MapMode, type MapView } from '../render/mapview';
 import { bar, grab, h, icon, initials, lvl, sheetDrag } from './dom';
@@ -107,12 +106,12 @@ export class App {
     const war = s.guerreFuture.find((w) => [...w.att, ...w.dif].includes(n.id));
     const enemy = war ? (war.att.includes(n.id) ? war.dif : war.att).map((x) => s.nazioni[x]?.nome).join(' e ') : '';
     const testo = [
-      `${n.nome}, 264 a.C. Al potere c’è ${n.sovrano.nome} (${GOVERNI[n.governo]?.nome.toLowerCase()}). Governi ${provincesOf(s, n.id).length} province con ${fmtPop(nationPop(s, n.id))} di abitanti.`,
+      `${n.nome}, ${formatYear(0, startYearOf(s))}. Al potere c’è ${n.sovrano.nome} (${GOVERNI[n.governo]?.nome.toLowerCase()}). Governi ${provincesOf(s, n.id).length} province con ${fmtPop(nationPop(s, n.id))} di abitanti.`,
       neigh.length ? `Confini con: ${neigh.join(', ')}.` : '',
       war ? `Attenzione: i rapporti con ${enemy} stanno precipitando. Tra circa ${Math.round(war.giorno / 30)} mesi scoppierà la ${war.nome}: hai tempo per prepararti.` : 'Per ora nessuna guerra ti minaccia: nei primi anni nessuna potenza ti dichiarerà guerra.',
       'Il gioco è in pausa. Scegli le ricerche nell’albero tecnologico, controlla il governo e le scorte di grano, poi premi 1–3 per far scorrere il tempo.',
     ].filter(Boolean).join('\n\n');
-    askEvent(s, { tipo: 'info', per: n.id, titolo: `Benvenuto, ${GOVERNI[n.governo]?.titolo.toLowerCase() ?? 'sovrano'}`, testo, scelte: [{ testo: 'Iniziamo', azione: 'ok' }] });
+    askEvent(s, { tipo: 'info', per: n.id, titolo: `Benvenuto, ${govTitle(n.governo, s.scenario).toLowerCase()}`, testo, scelte: [{ testo: 'Iniziamo', azione: 'ok' }] });
   }
 
   // ——— barra superiore ———
@@ -146,10 +145,8 @@ export class App {
         res('mp', ICON.manodopera, fmtMen(n.manodopera), `/ ${fmtMen(mpMax)}`, '', 'Manodopera: uomini disponibili per il reclutamento'),
         n.stanchezza >= 1 ? res('war', ICON.stanchezza, `${Math.round(n.stanchezza)}%`, 'stanchezza', '', 'Stanchezza di guerra: riduce la stabilità') : null),
       h('div', { class: 'clock glass' },
-        h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, START_YEAR)), h('div', { class: 'date-s' }, shortDate(formatDate(s.giorno, START_YEAR))), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
+        h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, startYearOf(this.s))), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
         ...speeds,
-        // sul telefono: un solo tasto che cambia velocità (1 → 2 → 3)
-        h('button', { class: 'spd cyc' + (this.game.speed > 0 ? ' on' : ''), title: 'Velocità', onclick: () => this.game.setSpeed(this.game.speed >= 3 ? 1 : this.game.speed + 1), html: this.game.speed > 0 ? `${ICON.play}<b>${this.game.speed}</b>` : ICON.play }),
         h('button', { class: 'iconbtn' + (this.layersOpen ? ' on' : ''), title: 'Tipo di mappa', html: LAYERS_ICON, onclick: (e: Event) => { e.stopPropagation(); this.layersOpen = !this.layersOpen; this.renderTop(); } }),
         h('button', { class: 'iconbtn save', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
     );
@@ -209,7 +206,7 @@ export class App {
   renderPanel(force = false) {
     if (!this.panel) return;
     const now = performance.now();
-    if (!force && (this.inPanel || now - this.lastPanelRender < 900 || this.lastPanelDay === this.s.giorno)) return;
+    if (!force && (this.inPanel || this.panelEl?.classList.contains('dragging') || now - this.lastPanelRender < 900 || this.lastPanelDay === this.s.giorno)) return;
     this.lastPanelDay = this.s.giorno;
     this.lastPanelRender = now;
     let content: { head: HTMLElement; body: HTMLElement; peek?: HTMLElement } | null = null;
@@ -320,7 +317,7 @@ export class App {
         mine ? h('div', { style: 'margin-top:6px' }, h('select', { onchange: (e: Event) => this.act(() => { if (p.focusDa !== undefined && s.giorno - p.focusDa < 360) return 'Il focus si può cambiare una volta l’anno'; p.focus = (e.target as HTMLSelectElement).value; p.focusDa = s.giorno; return null; }, 'Focus della provincia aggiornato.') },
           ...Object.entries(FOCUS).map(([k, f]) => h('option', { value: k, selected: p.focus === k }, `Focus: ${f.nome} — ${f.descr}`)))) : null));
     } else {
-      const c = colonyCost(p);
+      const c = colonyCost(p, this.me, overseas(s, this.me, id));
       const err = canColonize(s, s.giocatore, id);
       body.append(h('div', { class: 'sec' }, h('h3', null, 'Terra senza Stato'),
         h('div', { class: 'note' }, `Qui vivono popolazioni ${p.cultura} senza un regno organizzato. Puoi fondarvi una colonia: ${c.oro} talenti, 1.000 coloni, ${c.giorni} giorni.`),
@@ -376,7 +373,7 @@ export class App {
           for (const t of ['triremi', 'quinqueremi'] as ShipType[]) {
             const k = this.shipDraft[t] ?? 0;
             if (k) ships[t] = k * 10;
-            ssec.append(h('div', { class: 'unit-row' }, h('div', { class: 'nm' }, SHIPS[t].nome), stepper(k, (v) => { this.shipDraft[t] = Math.max(0, v); this.renderPanel(true); }),
+            ssec.append(h('div', { class: 'unit-row' }, h('div', { class: 'nm' }, shipName(n, t)), stepper(k, (v) => { this.shipDraft[t] = Math.max(0, v); this.renderPanel(true); }),
               h('div', { class: 'st' }, h('span', null, `forza ${SHIPS[t].forza}`), h('span', null, `${SHIPS[t].costo * 10} t per squadra`), h('span', null, `${SHIPS[t].velocita} km/g`))));
           }
           const err2 = canBuildShips(s, s.giocatore, id, ships);
@@ -427,7 +424,7 @@ export class App {
 
     // composizione
     const comp = h('div', { class: 'sec' }, h('h3', null, 'Composizione'));
-    if (a.kind === 'mare') for (const [t, k] of Object.entries(a.ships)) comp.append(h('div', { class: 'kv' }, h('span', { class: 'k' }, SHIPS[t as ShipType].nome), h('span', { class: 'v' }, num(k ?? 0))));
+    if (a.kind === 'mare') for (const [t, k] of Object.entries(a.ships)) comp.append(h('div', { class: 'kv' }, h('span', { class: 'k' }, shipName(n, t as ShipType)), h('span', { class: 'v' }, num(k ?? 0))));
     else for (const [t, k] of Object.entries(a.units)) {
       const org = a.organico[t as UnitType] ?? k ?? 0;
       comp.append(h('div', { class: 'unit-row' }, h('div', { class: 'nm' }, unitName(n, t as UnitType)), h('div', { class: 'v', style: 'font-variant-numeric:tabular-nums;font-weight:600' }, `${fmtMen(k ?? 0)}${org > (k ?? 0) + 50 ? ` / ${fmtMen(org)}` : ''}`),
@@ -521,12 +518,12 @@ export class App {
       h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'font-weight:700' }, p.nome), h('div', { class: 'note' }, `${role} · ${Math.floor(p.eta)} anni`),
         h('div', { class: 'pstats' }, h('span', null, 'Amm ', h('b', null, p.amm)), h('span', null, 'Dip ', h('b', null, p.dip)), h('span', null, 'Mil ', h('b', null, p.mil))),
         p.tratti.length ? h('div', { class: 'tags', style: 'margin-top:5px' }, p.tratti.map((t) => h('span', { class: 'tag', title: TRATTI[t] ?? '' }, t))) : null));
-    const role = GOVERNI[n.governo]?.titolo ?? 'Capo';
+    const role = govTitle(n.governo, s.scenario);
     const ered = isHereditary(n);
     const dsec = h('div', { class: 'sec' }, h('h3', null, ered ? `Dinastia: ${n.dinastia}` : `Classe dirigente: ${n.dinastia}`), person(n.sovrano, role));
     if (n.erede) dsec.append(person(n.erede, 'Erede designato'));
     else if (ered) dsec.append(h('div', { class: 'note', style: 'color:var(--warn)' }, 'Nessun erede: alla morte del sovrano si aprirà una crisi di successione.'));
-    if (n.elezione !== undefined && !ered) dsec.append(h('div', { class: 'note' }, `Prossime elezioni: ${formatDate(n.elezione, START_YEAR)}`));
+    if (n.elezione !== undefined && !ered) dsec.append(h('div', { class: 'note' }, `Prossime elezioni: ${formatDate(n.elezione, startYearOf(this.s))}`));
     if (mine && ered && n.famiglia.length) {
       dsec.append(h('div', { class: 'note', style: 'margin:6px 0 4px' }, 'Famiglia regnante — puoi designare un erede diverso dal primogenito (costa prestigio e un po’ di stabilità).'));
       n.famiglia.forEach((f, i) => dsec.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 't' }, f.nome, n.erede === f ? ' · erede' : ''), h('div', { class: 's' }, `${Math.floor(f.eta)} anni · amm ${f.amm}, dip ${f.dip}, mil ${f.mil}${f.tratti.length ? ' · ' + f.tratti.join(', ') : ''}`)),
@@ -561,7 +558,7 @@ export class App {
     if (allies.length || vass.length) body.append(h('div', { class: 'sec' }, h('h3', null, 'Alleati e vassalli'), h('div', { class: 'tags' },
       allies.map((x) => h('span', { class: 'tag green', style: 'cursor:pointer', onclick: () => this.open({ k: 'nation', id: x }) }, s.nazioni[x].nome)),
       vass.map((v) => h('span', { class: 'tag blue', style: 'cursor:pointer', onclick: () => this.open({ k: 'nation', id: v.id }) }, `${v.nome} (vassallo)`)))));
-    if (!mine) body.append(h('div', { class: 'sec btns' }, h('button', { class: 'btn primary', onclick: () => { this.diploSel = id; this.open({ k: 'diplo' }); } }, 'Azioni diplomatiche'),
+    if (!mine) body.append(h('div', { class: 'sec btns' }, h('button', { class: 'btn primary', onclick: () => { this.diploSel = id; this.peaceDraft = null; this.open({ k: 'diplo' }); const b = this.panelEl?.querySelector('.panel-body'); if (b) b.scrollTop = 0; } }, 'Azioni diplomatiche'),
       h('button', { class: 'btn', onclick: () => { const c = MP[n.capitale]; if (c) this.view.centerOn(c.city[0], c.city[1]); } }, 'Mostra sulla mappa')));
     return { head: this.head(n.nome, mine ? 'Il nostro Stato' : `Opinione verso di noi: ${Math.round(n.opinione[s.giocatore] ?? 0)}`, n.colore), body };
   }
@@ -570,7 +567,7 @@ export class App {
     const sc = warScore(s, w) * (w.att.includes(pov) ? 1 : -1);
     const enemies = (w.att.includes(pov) ? w.dif : w.att).map((x) => s.nazioni[x]?.nome).join(', ');
     return h('div', { class: 'row click', onclick: () => { if (pov === s.giocatore) { const enemy = w.att.includes(pov) ? w.dif[0] : w.att[0]; this.diploSel = enemy; this.open({ k: 'diplo' }); } } },
-      h('div', { class: 'grow' }, h('div', { class: 't' }, w.nome), h('div', { class: 's' }, `contro ${enemies} · dal ${formatDate(w.inizio, START_YEAR).split(' ').slice(2).join(' ')}`),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, w.nome), h('div', { class: 's' }, `contro ${enemies} · dal ${formatDate(w.inizio, startYearOf(this.s)).split(' ').slice(2).join(' ')}`),
         h('div', { class: 'scorebar', style: 'margin-top:6px' }, h('i', { style: sc >= 0 ? `left:50%;width:${sc / 2}%;background:var(--good)` : `right:50%;width:${-sc / 2}%;background:var(--bad)` }))),
       h('span', { class: 'v', style: `font-weight:700;color:${sc >= 0 ? 'var(--good)' : 'var(--bad)'}` }, `${sc >= 0 ? '+' : ''}${Math.round(sc)}%`));
   }
@@ -582,7 +579,9 @@ export class App {
     const pw = new Map<string, number>();
     const power = (id: string) => pw.get(id) ?? pw.set(id, nationPower(s, id)).get(id)!;
     const rank = (id: string) => (atWar(s, me.id, id) ? 0 : sameSide(s, me.id, id) ? 1 : nbs.has(id) ? 2 : 3);
-    const nations = Object.values(s.nazioni).filter((n) => n.viva && !n.ribelle && !n.libera && n.id !== me.id).sort((a, b) => rank(a.id) - rank(b.id) || power(b.id) - power(a.id));
+    const nations = Object.values(s.nazioni).filter((n) => n.viva && !n.ribelle && !n.libera && n.id !== me.id)
+      // la nazione scelta (dalla mappa o dalla sua scheda) compare subito in cima all'elenco
+      .sort((a, b) => (b.id === this.diploSel ? 1 : 0) - (a.id === this.diploSel ? 1 : 0) || rank(a.id) - rank(b.id) || power(b.id) - power(a.id));
     const body = h('div', { class: 'panel-body' });
     const myP = power(me.id);
     for (const n of nations) {
@@ -629,6 +628,16 @@ export class App {
       ...gifts));
     box.append(h('div', { class: 'note', style: 'margin-top:8px' }, 'L’alleanza dipende dall’opinione e dai nemici comuni; il vassallaggio è accettato solo da chi è molto più debole e ci stima. Senza rivendicazioni, dichiarare guerra costa stabilità.'));
     return box;
+  }
+  // clic su un paese della mappa con la diplomazia aperta: le sue azioni compaiono subito
+  diploPick(id: string) {
+    const n = this.s.nazioni[id];
+    if (!n || n.libera || n.ribelle || id === this.s.giocatore) return false;
+    this.diploSel = id; this.peaceDraft = null;
+    this.renderPanel(true);
+    const body = this.panelEl?.querySelector('.panel-body');
+    if (body) body.scrollTop = 0;
+    return true;
   }
   peaceSelecting() { return !!this.view.peaceSel && this.panel?.k === 'diplo' && this.peaceDraft?.tipo === 'cessione'; }
   togglePeaceProvince(id: string) {
@@ -714,7 +723,8 @@ export class App {
     const pos: Record<string, [number, number]> = {};
     for (const t of techs) pos[t.id] = [left(t.tier), top(row[t.id])];
     const maxRows = Math.max(...tiers.filter(Boolean).map((l) => l.length));
-    const width = PADX * 2 + 8 * (CW + GX), height = PADY + maxRows * (CH + GY) + 20;
+    const nTiers = MAX_TIER + 1;
+    const width = PADX * 2 + nTiers * (CW + GX), height = PADY + maxRows * (CH + GY) + 20;
     // frecce ortogonali in corsie separate
     interface E { from: TechDef; to: TechDef; xs: number; ys: number; xe: number; ye: number; c1?: number; c2?: number; lane?: number; gapRow?: number }
     const edges: E[] = [];
@@ -780,7 +790,8 @@ export class App {
     const canvas = h('div', { style: `position:relative;width:${width}px;height:${height}px` });
     canvas.append(svg);
     for (let e = 0; e < ERE.length; e++) {
-      const tiers = [0, 1, 2, 3, 4, 5, 6, 7].filter((t) => tierEra(t) === e);
+      const tiers = Array.from({ length: nTiers }, (_, i) => i).filter((t) => tierEra(t) === e);
+      if (!tiers.length) continue;
       const x0 = PADX + tiers[0] * (CW + GX), x1 = PADX + tiers[tiers.length - 1] * (CW + GX) + CW;
       canvas.append(h('div', { class: 'era-band', style: `left:${x0 - 10}px;width:${x1 - x0 + 20}px` }, ERE[e]));
     }
@@ -1040,7 +1051,7 @@ export class App {
     body.append(h('div', { class: 'sec btns' }, filters.map(([k, t]) => h('button', { class: 'btn small' + (this.logFilter === k ? ' primary' : ''), onclick: () => { this.logFilter = k; this.renderPanel(true); } }, t))));
     const items = [...s.log].reverse().filter((l) => this.logFilter === 'tutti' || (this.logFilter === 'nostri' ? l.nazioni?.includes(s.giocatore) : l.tipo === this.logFilter || (this.logFilter === 'guerra' && l.tipo === 'battaglia'))).slice(0, 150);
     body.append(h('div', { class: 'sec' }, items.map((l) => h('div', { class: 'row' + (l.luogo ? ' click' : ''), onclick: l.luogo ? () => this.focus(l.luogo!) : undefined },
-      h('div', { class: 'grow' }, h('div', { style: 'font-size:13px' }, l.testo), h('div', { class: 's' }, formatDate(l.giorno, START_YEAR)))))));
+      h('div', { class: 'grow' }, h('div', { style: 'font-size:13px' }, l.testo), h('div', { class: 's' }, formatDate(l.giorno, startYearOf(this.s))))))));
     return { head: this.head('Cronache', 'Gli avvenimenti del mondo conosciuto'), body };
   }
 
@@ -1148,12 +1159,6 @@ export { clamp };
 const UNIT_LABEL: Record<string, string> = { catafratti: 'la cavalleria pesante', elefanti: 'gli elefanti da guerra', macchine: 'le macchine d’assedio' };
 function kv(k: string, v: string, bad = false) {
   return h('div', { class: 'kv' }, h('span', { class: 'k' }, k), h('span', { class: 'v', style: bad ? 'color:var(--bad)' : '' }, v));
-}
-
-// «1 Gennaio 264 a.C.» → due righe compatte: «1 gen» / «264 a.C.»
-function shortDate(d: string) {
-  const m = d.match(/^(\d+) (\S+) (.*)$/);
-  return m ? h('span', null, `${m[1]} ${m[2].slice(0, 3).toLowerCase()}`, h('br'), m[3]) : d;
 }
 
 const LAYERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" opacity=".6"/></svg>';

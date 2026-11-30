@@ -1,6 +1,7 @@
 // Menu principale, scelta dello scenario e scelta del paese direttamente sulla mappa.
-import { GOVERNI } from '../core/content';
-import { ARCS, MAP, MP, PROV_INDEX } from '../core/map';
+import { GOVERNI, govTitle } from '../core/content';
+import { ARCS, latY, lonX, MAP, MP, PROV_INDEX } from '../core/map';
+import { createState } from '../core/state';
 import { nationPop, provincesOf } from '../core/politics';
 import type { GameState } from '../core/types';
 import { fmtMen, totalMen } from '../core/util';
@@ -11,7 +12,12 @@ export const SCENARI = [
   {
     id: 'punica', nome: 'La Prima guerra punica', anno: '264 a.C.',
     descr: 'Roma ha appena unificato l’Italia e guarda alla Sicilia, dove Cartagine domina il mare. In Grecia Atene e Sparta si ribellano alla Macedonia; in India regna Ashoka; in Cina i Regni Combattenti si contendono il potere e Qin è il più forte. Il mondo intero è tuo da plasmare.',
-    centro: [4600, 1350] as [number, number],
+    centro: [4600, 1350] as [number, number], rect: [3700, 1050, 5600, 1700],
+  },
+  {
+    id: '1490', nome: 'L’età delle scoperte', anno: '1490 d.C.',
+    descr: 'Le caravelle sono pronte a sfidare l’Oceano: tra due anni il genovese Cristoforo Colombo raggiungerà un Nuovo Mondo e le potenze europee si lanceranno nella corsa alle colonie. Gli Ottomani regnano a Costantinopoli, i Ming in Cina, gli Aztechi e gli Inca nelle Americhe. Da qui fino ai giorni nostri.',
+    centro: [lonX(-5), latY(42)] as [number, number], rect: [lonX(-105), latY(60), lonX(45), latY(-10)],
   },
 ];
 
@@ -34,6 +40,23 @@ const DESCR: Record<string, string> = {
   sparta: 'Pochi guerrieri leggendari e un passato glorioso: Sparta vuole tornare a contare.',
   mirador: 'La più grande città maya del suo tempo, con piramidi colossali nella foresta.',
   gojoseon: 'Il più antico regno coreano, tra la penisola e la Manciuria.',
+  // 1490
+  spagna: 'Isabella e Ferdinando hanno unito Castiglia e Aragona: resta Granada, l’ultimo emirato. Presto finanzieranno le navi verso occidente.',
+  portogallo: 'I navigatori portoghesi esplorano le coste africane: la rotta per le Indie attorno all’Africa è vicina.',
+  genova: 'La città di Cristoforo Colombo: banchieri, mercanti e marinai. Tra due anni il suo navigatore scoprirà un Nuovo Mondo.',
+  venezia: 'La Serenissima domina l’Adriatico e il Levante con le sue galee, ma gli Ottomani premono.',
+  francia: 'Il regno più popoloso d’Europa: Carlo VIII sogna la conquista di Napoli.',
+  inghilterra: 'Enrico VII Tudor ha chiuso la guerra delle Due Rose: un regno da ricostruire, tra mare e commerci.',
+  ottomani: 'L’impero che ha preso Costantinopoli domina i Balcani e l’Anatolia, con i giannizzeri e i cannoni più temuti.',
+  moscovia: 'Ivan III ha unito le terre russe e si è liberato dei Tatari: Mosca si proclama Terza Roma.',
+  ming: 'L’impero più popoloso del mondo, ripiegato dietro la Grande Muraglia dopo i grandi viaggi di Zheng He.',
+  aztechi: 'Tenochtitlan, sulla laguna, è una delle città più grandi del mondo: la Triplice alleanza domina il Messico.',
+  inca: 'Il Tawantinsuyu si estende per migliaia di chilometri lungo le Ande, unito da strade e messaggeri.',
+  austria: 'Gli Asburgo portano la corona del Sacro Romano Impero e tessono matrimoni in tutta Europa.',
+  papato: 'Il papa governa l’Italia centrale e la cristianità occidentale, tra arte, politica e intrighi.',
+  napoli: 'Il regno più vasto d’Italia, conteso tra Aragona e Francia.',
+  milano: 'Il ducato degli Sforza: ricco, raffinato, con Leonardo da Vinci alla corte di Ludovico il Moro.',
+  firenze: 'La Firenze di Lorenzo il Magnifico, cuore del Rinascimento.',
 };
 
 export class Menu {
@@ -42,7 +65,8 @@ export class Menu {
   selecting = false;
   sat: HTMLImageElement | null = null;
   constructor(private ui: HTMLElement, private view: MapView, private getState: () => GameState, private hasSave: () => boolean,
-    private onPlay: (nid: string) => void, private onContinue: () => void) {}
+    private onPlay: (nid: string) => void, private onContinue: () => void, private onScenario: (id: string) => void) {}
+  private previews = new Map<string, GameState>();
 
   private clear() { this.root?.remove(); this.root = null; this.card?.remove(); this.card = null; this.view.selProv = null; }
 
@@ -66,7 +90,7 @@ export class Menu {
   private showHelp() {
     const box = h('div', { class: 'modal-wrap', onclick: (e: Event) => { if (e.target === box) box.remove(); } },
       h('div', { class: 'modal glass' }, h('h2', null, 'Come si gioca'),
-        h('p', null, 'Guidi uno Stato e la sua classe dirigente nel mondo del 264 a.C. Il tempo scorre in tempo reale: mettilo in pausa con Spazio o con il pulsante in alto, e scegli la velocità da 1 a 3.'),
+        h('p', null, 'Guidi uno Stato e la sua classe dirigente: nell’antichità (264 a.C.) o all’alba dell’età moderna (1490). Il tempo scorre in tempo reale: mettilo in pausa con Spazio o con il pulsante in alto, e scegli la velocità da 1 a 3.'),
         h('p', null, 'Trascina per spostare la mappa e usa la rotella (o due dita) per lo zoom. Clicca una provincia o un esercito per vederne i dettagli. Per muovere un esercito selezionalo e fai clic destro sulla destinazione, oppure usa il pulsante “Muovi”.'),
         h('p', null, 'Il pulsante con i livelli, in alto a destra, cambia il tipo di mappa: politica, fisica, diplomatica, malcontento e risorse. Avvicinandoti molto compare comunque la cartina fisica.'),
         h('p', null, 'Non c’è vittoria né sconfitta: costruisci, commercia, ricerca, stringi alleanze, fai guerre e lascia un segno nella storia.'),
@@ -79,8 +103,10 @@ export class Menu {
     this.view.mode = 'neutro';
     const list = h('div', { class: 'scen-list' }, SCENARI.map((sc) => {
       const img = h('canvas', { class: 'scen-img', width: '640', height: '300' }) as HTMLCanvasElement;
-      this.paintPolitical(img, [3700, 1050, 5600, 1700]);
-      return h('button', { class: 'scen glass', onclick: () => this.startSelection(sc.centro) },
+      const prev = this.previews.get(sc.id) ?? createState('nessuno', 1, sc.id);
+      this.previews.set(sc.id, prev);
+      this.paintPolitical(img, sc.rect, prev);
+      return h('button', { class: 'scen glass', onclick: () => { this.onScenario(sc.id); this.startSelection(sc.centro); } },
         img, h('div', { class: 'scen-body' }, h('div', { class: 'scen-year' }, sc.anno), h('h2', null, sc.nome), h('p', null, sc.descr), h('span', { class: 'btn primary' }, 'Scegli lo scenario')));
     }), h('div', { class: 'note', style: 'text-align:center' }, 'Altri scenari arriveranno con le prossime ere.'));
     this.root = h('div', { class: 'menu scen-wrap' },
@@ -129,18 +155,18 @@ export class Menu {
       h('div', { class: 'cimg-wrap' }, img, h('div', { class: 'cimg-title' }, h('span', { class: 'cdot', style: `background:${n.colore}` }), n.nome)),
       h('div', { class: 'cpick btns' },
         h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
-        h('button', { class: 'btn', onclick: () => card.classList.toggle('collapsed') }, 'Dettagli')),
+        h('button', { class: 'btn', onclick: () => sheet.setCollapsed(!card.classList.contains('collapsed')) }, 'Dettagli')),
       h('div', { class: 'cbody cmore' },
         h('p', { class: 'cdesc' }, DESCR[nid] ?? `${GOVERNI[n.governo]?.nome ?? ''} di cultura ${n.cultura}, guidata dalla ${n.dinastia}.`),
         h('div', { class: 'cgrid' },
-          kv('Governo', GOVERNI[n.governo]?.nome ?? n.governo), kv(GOVERNI[n.governo]?.titolo ?? 'Capo', `${n.sovrano.nome}, ${Math.floor(n.sovrano.eta)} anni`),
+          kv('Governo', GOVERNI[n.governo]?.nome ?? n.governo), kv(govTitle(n.governo, s.scenario), `${n.sovrano.nome}, ${Math.floor(n.sovrano.eta)} anni`),
           kv('Capitale', s.province[n.capitale]?.citta ?? '—'), kv('Province', String(provs.length)),
           kv('Popolazione', fmtP(pop)), kv('Esercito', `${fmtMen(men)} uomini${ships ? ` · ${Math.round(ships)} navi` : ''}`),
           kv('Tesoro', `${Math.round(n.oro)} talenti`), kv('Difficoltà', diff[1])),
         war ? h('div', { class: 'cwarn' }, `Tra qualche mese: ${war.nome} contro ${enemy}.`) : null));
     this.card = card;
     // tendina: in su per i dati del paese, in giù per ridurla o chiuderla
-    sheetDrag(card, {
+    const sheet = sheetDrag(card, {
       onClose: () => { if (this.card === card) { card.remove(); this.card = null; this.view.selProv = null; } },
       collapsible: () => true,
       isCollapsed: () => card.classList.contains('collapsed'),
@@ -191,9 +217,8 @@ export class Menu {
     g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
   }
   // anteprima politica dello scenario (colori delle nazioni)
-  private paintPolitical(c: HTMLCanvasElement, rect: number[]) {
+  private paintPolitical(c: HTMLCanvasElement, rect: number[], s: GameState) {
     const g = c.getContext('2d')!;
-    const s = this.getState();
     let [x0, y0, x1, y1] = rect;
     const ar = c.width / c.height;
     if ((x1 - x0) / (y1 - y0) > ar) { const hh = (x1 - x0) / ar, cy = (y0 + y1) / 2; y0 = cy - hh / 2; y1 = cy + hh / 2; }

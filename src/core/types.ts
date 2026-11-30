@@ -199,4 +199,8 @@ export interface GameState {
   nextId: number;
   guerreFuture: { giorno: number; nome: string; att: string[]; dif: string[]; avvisato?: boolean }[];
   mercato?: Mercato;
+  scenario?: string; // 'punica' | '1490'
+  anno0?: number; // anno d'inizio (negativo = a.C.)
+  scoperte?: { america?: boolean };
+  nomiMari?: Record<string, string>;
 }
