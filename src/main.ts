@@ -80,6 +80,8 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 window.addEventListener('resize', () => { view.resize(); view.clamp(); });
+// salvataggio automatico quando l'app va in secondo piano (telefono)
+document.addEventListener('visibilitychange', () => { if (document.hidden && game.started) game.save(); });
 // ogni interazione con l'interfaccia può cambiare ciò che è disegnato (ordini, reclutamenti, pannelli)
 for (const ev of ['pointerup', 'keydown', 'change']) document.addEventListener(ev, () => view.invalidate(), true);
 document.fonts?.ready.then(() => view.invalidate());

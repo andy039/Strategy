@@ -146,10 +146,12 @@ export class App {
         res('mp', ICON.manodopera, fmtMen(n.manodopera), `/ ${fmtMen(mpMax)}`, '', 'Manodopera: uomini disponibili per il reclutamento'),
         n.stanchezza >= 1 ? res('war', ICON.stanchezza, `${Math.round(n.stanchezza)}%`, 'stanchezza', '', 'Stanchezza di guerra: riduce la stabilità') : null),
       h('div', { class: 'clock glass' },
-        h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, START_YEAR)), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
+        h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, START_YEAR)), h('div', { class: 'date-s' }, shortDate(formatDate(s.giorno, START_YEAR))), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
         ...speeds,
+        // sul telefono: un solo tasto che cambia velocità (1 → 2 → 3)
+        h('button', { class: 'spd cyc' + (this.game.speed > 0 ? ' on' : ''), title: 'Velocità', onclick: () => this.game.setSpeed(this.game.speed >= 3 ? 1 : this.game.speed + 1), html: this.game.speed > 0 ? `${ICON.play}<b>${this.game.speed}</b>` : ICON.play }),
         h('button', { class: 'iconbtn' + (this.layersOpen ? ' on' : ''), title: 'Tipo di mappa', html: LAYERS_ICON, onclick: (e: Event) => { e.stopPropagation(); this.layersOpen = !this.layersOpen; this.renderTop(); } }),
-        h('button', { class: 'iconbtn', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
+        h('button', { class: 'iconbtn save', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
     );
     this.renderLayers();
   }
@@ -1146,6 +1148,12 @@ export { clamp };
 const UNIT_LABEL: Record<string, string> = { catafratti: 'la cavalleria pesante', elefanti: 'gli elefanti da guerra', macchine: 'le macchine d’assedio' };
 function kv(k: string, v: string, bad = false) {
   return h('div', { class: 'kv' }, h('span', { class: 'k' }, k), h('span', { class: 'v', style: bad ? 'color:var(--bad)' : '' }, v));
+}
+
+// «1 Gennaio 264 a.C.» → due righe compatte: «1 gen» / «264 a.C.»
+function shortDate(d: string) {
+  const m = d.match(/^(\d+) (\S+) (.*)$/);
+  return m ? h('span', null, `${m[1]} ${m[2].slice(0, 3).toLowerCase()}`, h('br'), m[3]) : d;
 }
 
 const LAYERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" opacity=".6"/></svg>';
