@@ -150,6 +150,28 @@ export interface Nation {
   ultimaDichiarazione?: number;
   ribelle?: boolean;
   bilancio?: { entrate: number; uscite: number; sapere: number; manodoperaMax: number };
+  autoScambi?: boolean; // vende le eccedenze e compra ciò che manca da solo
+  scambiMese?: { entrate: number; uscite: number }; // mercato: mese in corso
+  scambiUltimo?: { entrate: number; uscite: number }; // mercato: mese scorso
+}
+
+export interface Offerta {
+  id: number;
+  nazione: string;
+  tipo: 'vendita' | 'acquisto';
+  bene: Bene;
+  qta: number; // quantità ancora da scambiare
+  iniziale: number;
+  prezzo: number; // talenti per unità
+  giorno: number;
+  auto?: boolean; // offerta automatica dell'amministrazione
+}
+export interface Mercato {
+  prezzi: Record<Bene, number>;
+  storico: Record<Bene, number[]>; // un prezzo al mese
+  offerte: Offerta[];
+  scambi: { giorno: number; bene: Bene; qta: number; prezzo: number; da: string; a: string }[];
+  volume: Record<Bene, number>; // volume del mese
 }
 
 export interface GameEvent {
@@ -176,4 +198,5 @@ export interface GameState {
   log: LogEntry[];
   nextId: number;
   guerreFuture: { giorno: number; nome: string; att: string[]; dif: string[]; avvisato?: boolean }[];
+  mercato?: Mercato;
 }

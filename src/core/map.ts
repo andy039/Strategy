@@ -34,7 +34,8 @@ export const MP: Record<string, MapProvince> = Object.fromEntries(MAP.provinces.
 export const MS: Record<string, MapSea> = Object.fromEntries(MAP.seas.map((s) => [s.id, s]));
 export const PROV_INDEX: Record<string, number> = Object.fromEntries(MAP.provinces.map((p, i) => [p.id, i]));
 export const SEA_NAME: Record<string, string> = Object.fromEntries(MAP.seas.map((s) => [s.id, s.nome]));
-export const isSea = (id: string) => id in MS;
+const SEA_SET = new Set(MAP.seas.map((s) => s.id));
+export const isSea = (id: string) => SEA_SET.has(id);
 
 export function nodeLonLat(id: string): [number, number] {
   const p = MP[id];

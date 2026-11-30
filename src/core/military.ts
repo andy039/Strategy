@@ -2,6 +2,7 @@
 import { CULTURES, cultureOf, SHIPS, TATTICHE, TACTIC_MATRIX, TERRAIN, UNITS, UNIT_GENERIC, type ShipType, type Tattica, type Terreno, type UnitType } from './defs';
 import { coastSeas, distanceKm, isSea, landNeighbors, MP, MS, SEA_NAME, seaCoasts, seaNeighbors } from './map';
 import { log } from './log';
+import { invalidateIndex } from './index';
 import { mu, mv, unlockedTactics } from './mods';
 import { atWar, fortLevel } from './state';
 import type { Army, Battle, BattleSide, GameState, Nation, Province, Units } from './types';
@@ -664,6 +665,7 @@ export function capture(s: GameState, p: Province, by: string) {
   // se l'occupante è alleato del proprietario, la provincia torna al proprietario
   const newCtrl = by === p.owner || sameSide(s, by, p.owner) ? p.owner : by;
   p.controller = newCtrl;
+  invalidateIndex();
   p.assedio = undefined;
   p.guarnigione = newCtrl === p.owner ? fortLevel(s, p) * 300 : 0;
   p.occupataDa = newCtrl === p.owner ? undefined : s.giorno;

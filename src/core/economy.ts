@@ -3,7 +3,8 @@ import { BENI, BENI_EDIFICI, BENI_LIST, BENI_UNITA, TECH, TECHS, techCost, type 
 import { cultureOf, EDIFICI, SHIPS, UNITS, type Edificio, type ShipType, type UnitType } from './defs';
 import { coastSeas, landNeighbors, seaCoasts } from './map';
 import { log } from './log';
-import { index } from './index';
+import { autoTrade } from './market';
+import { index, invalidateIndex } from './index';
 import { hasUnlock, mv } from './mods';
 import { FREE, manpowerMax, newArmy, newFleet } from './state';
 import type { GameState, Nation, Province, Ships, Units } from './types';
@@ -72,9 +73,10 @@ export function budget(s: GameState, id: string) {
   }
   let consiglio = 0;
   for (const p of Object.values(n.consiglio ?? {})) if (p) consiglio += 1 + (p.amm + p.dip + p.mil) * 0.25;
-  const scambi = n.flussi ? Object.values(n.flussi).reduce((t, f) => t + f.scambio, 0) : 0;
-  const entrate = tasse + commercio + occupazione + tributiIn + Math.max(0, scambi);
-  const uscite = eserciti + flotte + tributiOut + consiglio + Math.max(0, -scambi);
+  // il mercato paga e incassa subito: qui solo come informazione (mese scorso)
+  const scambi = n.scambiUltimo ? n.scambiUltimo.entrate - n.scambiUltimo.uscite : 0;
+  const entrate = tasse + commercio + occupazione + tributiIn;
+  const uscite = eserciti + flotte + tributiOut + consiglio;
   return { tasse, commercio, occupazione, tributiIn, tributiOut, eserciti, flotte, consiglio, scambi, entrate, uscite, netto: entrate - uscite, sapere };
 }
 
@@ -98,22 +100,18 @@ export function goodsFlow(s: GameState, n: Nation) {
 }
 function monthlyGoods(s: GameState, n: Nation) {
   const { prod, cons } = goodsFlow(s, n);
+  n.scambiUltimo = n.scambiMese ?? { entrate: 0, uscite: 0 };
+  n.scambiMese = { entrate: 0, uscite: 0 };
   const trade = n.leggi?.commercio === 'libero' ? 1.15 : n.leggi?.commercio === 'protezionismo' ? 0.85 : 1;
   const mine = index(s).owner.get(n.id) ?? [];
   const coastal = mine.some((p) => p.costiera);
   const flussi = {} as Record<Bene, { prod: number; cons: number; scambio: number }>;
   for (const b of BENI_LIST) {
     let stock = (n.beni[b] ?? 0) + prod[b] - cons[b];
-    let scambio = 0;
+    const scambio = 0;
     const reserve = Math.max(30, cons[b] * 12);
-    const price = BENI[b].prezzo * (coastal ? 1 : 0.8);
-    if (stock > reserve * 1.5) {
-      const sell = (stock - reserve * 1.5) * 0.5;
-      stock -= sell; scambio += sell * price * trade;
-    } else if (stock < 0 && n.oro > 20) {
-      const buy = Math.min(-stock, (n.oro * 0.3) / (price * 1.6));
-      stock += buy; scambio -= buy * price * 1.6 / trade;
-    }
+    // eccedenze e carenze passano dal mercato mondiale (se l'amministrazione commercia da sola)
+    if (n.autoScambi !== false || n.id !== s.giocatore) stock = autoTrade(s, n, b, stock, reserve, trade);
     if (b === 'grano' && stock < 0) {
       // carestia
       const granai = mine.some((p) => (p.edifici.granaio ?? 0) > 0);
@@ -128,9 +126,10 @@ function monthlyGoods(s: GameState, n: Nation) {
   n.flussi = flussi;
 }
 
-export function monthlyEconomy(s: GameState) {
-  for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.ribelle || n.libera) continue;
+// bilancio mensile di una nazione: ogni nazione ha il suo giorno del mese (niente picchi di calcolo)
+export function monthlyNation(s: GameState, n: Nation) {
+  {
+    if (!n.viva || n.ribelle || n.libera) return;
     monthlyGoods(s, n);
     const b = budget(s, n.id);
     const mpMax = manpowerMax(s, n.id);
@@ -144,7 +143,12 @@ export function monthlyEconomy(s: GameState) {
       if (n.id === s.giocatore && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Il tesoro è vuoto: le truppe non ricevono la paga e il malcontento cresce.', 'economia', undefined, [n.id]);
     }
   }
-  // popolazione
+}
+export function monthlyEconomy(s: GameState) {
+  for (const n of Object.values(s.nazioni)) monthlyNation(s, n);
+  monthlyPopulation(s);
+}
+export function monthlyPopulation(s: GameState) {
   for (const p of Object.values(s.province)) {
     const n = s.nazioni[p.owner];
     const max = p.popMax * (1 + 0.2 * (p.edifici.acquedotto ?? 0)) * (1 + mv(n, 'popMax'));
@@ -324,7 +328,7 @@ export function dailyProduction(s: GameState) {
       const nid = p.colonia.owner;
       p.colonia = undefined;
       if (s.nazioni[nid]?.viva && p.owner === FREE) {
-        p.owner = nid; p.controller = nid; p.malcontento = 30; p.rivendicazioni.push(nid); p.pop += 1;
+        p.owner = nid; p.controller = nid; p.malcontento = 30; p.rivendicazioni.push(nid); p.pop += 1; invalidateIndex();
         log(s, `${s.nazioni[nid].nome} fonda una colonia in ${p.nome}.`, 'economia', p.id, [nid]);
       }
     }

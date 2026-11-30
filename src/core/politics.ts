@@ -9,6 +9,7 @@ import { addAlliance, atWar, breakAlliance, composeArmy, emptyBeni, enemiesOf, m
 import type { GameEvent, GameState, Nation, Persona, Province, War } from './types';
 import { clamp, pick, rand, romanNumeral } from './util';
 import { budget } from './economy';
+import { index, invalidateIndex } from './index';
 
 export const REBELS = 'ribelli';
 type Ask = (e: Omit<GameEvent, 'id'>) => void;
@@ -32,10 +33,12 @@ export function ensureRebels(s: GameState) {
 }
 
 export function provincesOf(s: GameState, id: string) {
-  return Object.values(s.province).filter((p) => p.owner === id);
+  return (index(s).owner.get(id) ?? []).slice();
 }
 export function nationPop(s: GameState, id: string) {
-  return provincesOf(s, id).reduce((t, p) => t + p.pop, 0);
+  let t = 0;
+  for (const p of index(s).owner.get(id) ?? []) t += p.pop;
+  return t;
 }
 export function nationPower(s: GameState, id: string) {
   let p = 0;
@@ -68,8 +71,9 @@ export function monthlyInternal(s: GameState) {
     n.stanchezza = clamp(n.stanchezza + (warsOf(s, n.id).length ? 0.4 : -2), 0, 100);
     n.prestigio *= 0.98;
     const flat = mv(n, 'malcontento');
+    const garrisoned = new Set((index(s).army.get(n.id) ?? []).filter((a) => a.kind === 'terra').map((a) => a.loc));
     for (const p of provs) {
-      const army = s.armate.some((a) => a.owner === n.id && a.loc === p.id && a.kind === 'terra');
+      const army = garrisoned.has(p.id);
       let tg = (p.cultura !== n.cultura ? 18 * strFac : 0) + Math.max(0, 50 - n.stabilita) * 0.6 + flat
         - 8 * (p.edifici.tempio ?? 0) - 6 * (p.edifici.foro ?? 0) + [-5, 0, 12][n.tasse] - (army ? 10 : 0) + (p.occupataDa ? 10 : 0)
         - (p.focus === 'ordine' ? 15 : 0);
@@ -127,7 +131,7 @@ function secede(s: GameState, p: Province) {
   if (gov === 'repubblica') n.elezione = s.giorno + 360;
   s.nazioni[id] = n;
   for (const o of Object.values(s.nazioni)) { o.opinione[id] = 0; n.opinione[o.id] = 0; }
-  p.owner = id; p.controller = id; p.occupataDa = undefined; p.capitale = true; p.malcontento = 10;
+  p.owner = id; p.controller = id; p.occupataDa = undefined; p.capitale = true; p.malcontento = 10; invalidateIndex();
   p.rivendicazioni.push(id);
   for (const a of s.armate) if (a.owner === REBELS && a.loc === p.id) { a.owner = id; a.ribelli = undefined; a.nome = `Esercito di ${p.citta}`; }
   if (old && old.viva) s.guerre.push({ id: s.nextId++, nome: `Guerra d’indipendenza di ${p.citta}`, att: [id], dif: [old.id], inizio: s.giorno, punteggioBattaglie: 5 });
@@ -358,6 +362,7 @@ export function checkPretenders(s: GameState) {
       n.erede = null; n.famiglia = [];
       n.stabilita = 35;
       for (const p of Object.values(s.province)) if (p.owner === n.id && p.controller === REBELS) { p.controller = n.id; p.occupataDa = undefined; }
+      invalidateIndex();
       for (const a of rebels) { a.owner = n.id; a.ribelli = undefined; a.nome = `Guardia di ${pret.nome}`; }
       delete (n as Nation & { pretendente?: Persona }).pretendente;
       log(s, `${pret.nome} prende il potere in ${n.nome}: inizia la ${n.dinastia}.`, 'dinastia', n.capitale, [n.id]);
@@ -518,7 +523,7 @@ export function makePeace(s: GameState, w: War, t: PeaceTerms, winner: 'att' | '
       const p = s.province[id];
       const nuovo = W.includes(p.controller) ? p.controller : W[0];
       if (!p.rivendicazioni.includes(p.owner)) p.rivendicazioni.push(p.owner);
-      p.owner = nuovo; p.controller = nuovo; p.occupataDa = undefined; p.malcontento = clamp(p.malcontento + 20, 0, 100);
+      p.owner = nuovo; p.controller = nuovo; p.occupataDa = undefined; p.malcontento = clamp(p.malcontento + 20, 0, 100); invalidateIndex();
       if (p.capitale) p.capitale = false;
       p.cantiere = undefined; p.addestramento = undefined;
     }
@@ -547,7 +552,7 @@ export function endWar(s: GameState, w: War) {
   }
   for (const p of Object.values(s.province)) {
     if (p.controller !== p.owner && all.includes(p.controller) && all.includes(p.owner) && !atWar(s, p.controller, p.owner)) {
-      p.controller = p.owner; p.occupataDa = undefined; p.assedio = undefined;
+      p.controller = p.owner; p.occupataDa = undefined; p.assedio = undefined; invalidateIndex();
     }
     if (p.assedio && !atWar(s, p.assedio.assediante, p.controller)) p.assedio = undefined;
   }
@@ -557,6 +562,7 @@ export function leaveWar(s: GameState, w: War, id: string) {
   if (w.att[0] === id || w.dif[0] === id) return;
   w.att = w.att.filter((x) => x !== id); w.dif = w.dif.filter((x) => x !== id);
   for (const p of Object.values(s.province)) if ((p.controller === id || p.owner === id) && p.controller !== p.owner && !atWar(s, p.controller, p.owner)) { p.controller = p.owner; p.occupataDa = undefined; }
+  invalidateIndex();
   evacuate(s);
 }
 // armate rimaste in territori ora inaccessibili tornano a casa
@@ -651,6 +657,7 @@ export function annexVassal(s: GameState, a: string, v: string): string | null {
   if (A.oro < c) return `Servono ${c} talenti`;
   A.oro -= c;
   for (const p of provincesOf(s, v)) { p.owner = a; p.controller = a; p.capitale = false; }
+  invalidateIndex();
   for (const ar of s.armate) if (ar.owner === v) ar.owner = a;
   V.viva = false;
   log(s, `${A.nome} annette pacificamente ${V.nome}.`, 'diplomazia', undefined, [a, v]);

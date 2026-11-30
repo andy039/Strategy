@@ -35,3 +35,45 @@ export function initials(nome: string) {
   const w = nome.replace(/^(Regno|Repubblica|Impero|Lega|Città|Polis|Tribù) (di |d’|del |dell’|della )?/i, '').split(/[\s’']/).filter(Boolean);
   return (w[0]?.[0] ?? '?').toUpperCase();
 }
+
+// ——— schede a tendina: si trascinano verso il basso per chiuderle (o ridurle), verso l'alto per espanderle ———
+export interface SheetOpts { onClose: () => void; collapsible?: () => boolean; isCollapsed?: () => boolean; setCollapsed?: (v: boolean) => void }
+export function sheetDrag(el: HTMLElement, o: SheetOpts) {
+  let start: { y: number; id: number; t: number; grab: boolean } | null = null, dy = 0;
+  el.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest('.grab, .panel-head, .cimg-wrap, .peek-head')) return;
+    if (t.closest('button, select, input, a')) return;
+    start = { y: e.clientY, id: e.pointerId, t: performance.now(), grab: !!t.closest('.grab, .peek-head') }; dy = 0;
+    el.style.transition = 'none';
+    try { el.setPointerCapture(e.pointerId); } catch { /* niente */ }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    dy = e.clientY - start.y;
+    if (Math.abs(dy) > 6) el.classList.add('dragging');
+    const canUp = !!o.collapsible?.() && !!o.isCollapsed?.();
+    el.style.transform = `translateY(${dy > 0 ? dy : canUp ? Math.max(dy, -60) * 0.5 : 0}px)`;
+  });
+  const end = (e: PointerEvent) => {
+    if (!start || e.pointerId !== start.id) return;
+    const fast = performance.now() - start.t < 250, onGrab = start.grab;
+    start = null;
+    el.classList.remove('dragging');
+    el.style.transition = 'transform .18s ease-out';
+    el.style.transform = '';
+    const coll = !!o.collapsible?.();
+    if (Math.abs(dy) < 6) {
+      // tocco sulla maniglia: espande o riduce
+      if (coll && onGrab) o.setCollapsed?.(!o.isCollapsed?.());
+      return;
+    }
+    if (dy > 70 || (fast && dy > 30)) {
+      if (coll && !o.isCollapsed?.()) o.setCollapsed?.(true);
+      else { el.style.transform = 'translateY(110%)'; setTimeout(() => o.onClose(), 160); }
+    } else if (dy < -30 && coll && o.isCollapsed?.()) o.setCollapsed?.(false);
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+export function grab() { return h('div', { class: 'grab' }, h('i')); }

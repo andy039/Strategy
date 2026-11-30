@@ -4,6 +4,7 @@ import { ARCS, MAP, MP, MS, PROV_INDEX, SEA_NAME, SEA_RINGS, decode, isSea, kmPe
 import { sameSide } from '../core/military';
 import { atWar, fortLevel } from '../core/state';
 import type { Army, GameState } from '../core/types';
+import { visibleNodes } from '../core/vision';
 import { fmtMen, totalMen, totalShips } from '../core/util';
 
 const PHYS_LABELS: [string, number, number, number][] = [
@@ -19,7 +20,7 @@ const PHYS_LABELS: [string, number, number, number][] = [
 ];
 const BENE_COL: Record<string, string> = { grano: '#e3c55a', bestiame: '#b5834f', ferro: '#7c8794', legname: '#3f8f4f', pietra: '#b9b2a6', lusso: '#b04fc2' };
 
-export type MapMode = 'politico' | 'fisico' | 'diplomatico' | 'malcontento' | 'beni';
+export type MapMode = 'politico' | 'fisico' | 'diplomatico' | 'malcontento' | 'beni' | 'neutro';
 interface Badge { id: number; x: number; y: number; w: number; h: number }
 interface Feat { bb: number[]; path: Path2D; r?: number }
 interface Phys {
@@ -116,7 +117,7 @@ export class MapView {
   resize() {
     // sui telefoni ad alta densità la risoluzione è limitata: la differenza non si vede, il costo sì
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
-    this.dpr = Math.min(small ? 1.75 : 2, window.devicePixelRatio || 1);
+    this.dpr = Math.min(small ? 1.5 : 2, window.devicePixelRatio || 1);
     this.lastSig = '';
     this.w = this.canvas.clientWidth; this.h = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.w * this.dpr); this.canvas.height = Math.round(this.h * this.dpr);
@@ -234,6 +235,7 @@ export class MapView {
     const p = s.province[id];
     const me = s.giocatore;
     if (this.peaceSel?.selected.has(id)) return '#f59e0b';
+    if (this.mode === 'neutro') return '#3a4352';
     if (this.mode === 'malcontento') {
       if (s.nazioni[p.owner]?.libera) return '#4b5563';
       const m = p.malcontento / 100;
@@ -278,7 +280,10 @@ export class MapView {
     const keys = MAP.provinces.map((p) => this.fillFor(s, p.id));
     this.fillKeys = keys;
     let h = 0;
-    const str = this.mode + '|' + keys.join(',') + '|' + (this.phys ? 1 : 0);
+    // anche capitali e fortezze (simboli delle città) e le etichette delle nazioni
+    let forts = '';
+    for (const p of MAP.provinces) { const pr = s.province[p.id]; forts += pr.capitale ? 'c' : fortLevel(s, pr) > 0 ? 'f' : '.'; }
+    const str = this.mode + '|' + keys.join(',') + '|' + (this.phys ? 1 : 0) + '|' + forts + '|' + this.polVer;
     for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
     this.ver = String(h);
   }
@@ -293,7 +298,9 @@ export class MapView {
     this.lastMark = t;
   }
   // firma dell'ultimo fotogramma: se nulla è cambiato il disegno viene saltato
-  private lastSig = ''; private pending = true; private animated = false; private idleT = 0;
+  private lastSig = ''; private lastDyn = ''; private pending = true; private animated = false; private idleT = 0;
+  fogVer = 0;
+  fog = true; started = false;
   invalidate() { this.lastSig = ''; }
   draw(dt: number) {
     if (this.prof) this.lastMark = performance.now();
@@ -304,16 +311,17 @@ export class MapView {
     const sc = this.cam.scale;
     if (this.frameNo % 20 === 1) this.refreshPolitics(s);
     if (!this.ver || this.frameNo % 12 === 0) this.refreshVersion(s);
-    const sig = [this.cam.x.toFixed(2), this.cam.y.toFixed(2), sc.toFixed(5), this.w, this.h, s.giorno, s.armate.length, s.battaglie.length,
-      this.frac.toFixed(2), this.hoverProv, this.selProv, this.selArmy, this.peaceSel ? this.peaceSel.selected.size + ':' + this.peaceSel.eligible.size : '',
-      this.ver, this.mode, this.phys ? 1 : 0, this.polVer].join('|');
+    const sig = [this.cam.x.toFixed(2), this.cam.y.toFixed(2), sc.toFixed(5), this.w, this.h, this.hoverProv, this.selProv, this.selArmy,
+      this.peaceSel ? this.peaceSel.selected.size + ':' + this.peaceSel.eligible.size : '', this.ver, this.mode, this.phys ? 1 : 0, this.fogVer].join('|');
+    const dyn = s.giorno + '|' + s.armate.length + '|' + s.battaglie.length + '|' + this.frac.toFixed(2);
+    this.idleT += dt;
     if (!this.pending && sig === this.lastSig) {
-      // animazioni lente (battaglie, percorsi): bastano ~20 fotogrammi al secondo
-      this.idleT += dt;
-      if (!this.animated || this.idleT < 0.05) return;
+      // solo il tempo che scorre (unità in marcia, battaglie): bastano ~30 fotogrammi al secondo, ~20 per le animazioni
+      if (dyn !== this.lastDyn) { if (this.idleT < 0.033) return; }
+      else if (!this.animated || this.idleT < 0.05) return;
     }
     this.idleT = 0;
-    this.lastSig = sig;
+    this.lastSig = sig; this.lastDyn = dyn;
     this.animated = s.battaglie.length > 0;
     const t = this.physicalBlend();
     if (t > 0 || sc > 1.2) this.loadPhys();
@@ -376,7 +384,7 @@ export class MapView {
     }
     this.drawPaths(s);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawLabels(s, t);
+    this.drawLabels(s);
     this.mark('etichette');
     this.drawUnits(s);
     this.mark('unita');
@@ -488,6 +496,7 @@ export class MapView {
       const [a, b] = MAP.arcPairs[i];
       const pth = this.arcPath[i];
       if (b < 0) coast.addPath(pth);
+      else if (this.mode === 'neutro') continue;
       else if (own[a] !== own[b]) nat.addPath(pth);
       else if (s.nazioni[own[a]]?.libera) free.addPath(pth);
       else inner.addPath(pth);
@@ -502,6 +511,7 @@ export class MapView {
     g.strokeStyle = t > 0.5 ? 'rgba(30,60,90,0.7)' : 'rgba(150,180,210,0.35)';
     g.lineWidth = lw(0.9);
     g.stroke(coast);
+    this.tileLabels(g, s, bb, x0, y0, ls, css, t);
     this.tiles.set(key, { c, ver: this.ver, used: this.frameNo, x0, y0, ls, size });
   }
 
@@ -533,72 +543,83 @@ export class MapView {
     return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f];
   }
 
-  private drawLabels(s: GameState, t: number) {
-    const ctx = this.ctx, sc = this.cam.scale;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const onScreen = (x: number, y: number, m = 100) => x > -m && y > -m && x < this.w + m && y < this.h + m;
+  // etichette disegnate dentro i tasselli: il testo si rasterizza una volta sola, non a ogni fotogramma
+  private tileLabels(g: CanvasRenderingContext2D, s: GameState, bb: number[], x0: number, y0: number, ls: number, css: number, t: number) {
+    const dpr = this.dpr;
+    const near = (X: number, Y: number, hw: number, hh: number) => X + hw > bb[0] && X - hw < bb[2] && Y + hh > bb[1] && Y - hh < bb[3];
+    const at = (X: number, Y: number, ang = 0) => {
+      const c = Math.cos(ang) * dpr, si = Math.sin(ang) * dpr;
+      g.setTransform(c, si, -si, c, (X - x0) * ls, (Y - y0) * ls);
+    };
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (this.mode === 'neutro') return;
     // rilievi
     if (t > 0.05) {
-      ctx.fillStyle = `rgba(80,55,35,${0.6 * t})`;
+      g.fillStyle = `rgba(80,55,35,${0.6 * t})`;
       for (const [nome, lon, lat, k] of PHYS_LABELS) {
-        const [x, y] = this.toScreen(lonX(lon), latY(lat));
-        if (!onScreen(x, y, 200)) continue;
-        ctx.font = `italic 600 ${Math.round(12 + 6 * k)}px Inter, system-ui, sans-serif`;
-        spaced(ctx, nome.toUpperCase(), x, y, 3);
+        const X = lonX(lon), Y = latY(lat), fs = Math.round(12 + 6 * k);
+        if (!near(X, Y, (nome.length * fs * 0.8) / css, fs / css)) continue;
+        at(X, Y);
+        g.font = `italic 600 ${fs}px Inter, system-ui, sans-serif`;
+        spaced(g, nome.toUpperCase(), 0, 0, 3);
       }
     }
     // nazioni
-    const nA = Math.max(0, 1 - Math.max(0, sc - 1.0) / 0.9);
+    const nA = Math.max(0, 1 - Math.max(0, css - 1.0) / 0.9);
     if (nA > 0.02) {
       for (const l of this.nationLabels) {
-        const [x, y] = this.toScreen(l.x, l.y);
-        const size = Math.min(30, l.size * sc);
-        if (size < 8 || !onScreen(x, y, 300)) continue;
-        ctx.save();
-        ctx.translate(x, y); ctx.rotate(l.ang);
-        ctx.font = `700 ${Math.round(size)}px Sora, Inter, system-ui, sans-serif`;
-        ctx.lineWidth = Math.max(2, size / 6);
-        ctx.strokeStyle = `rgba(10,14,22,${0.55 * nA})`;
-        ctx.fillStyle = `rgba(255,255,255,${0.92 * nA})`;
-        spaced(ctx, l.nome.toUpperCase(), 0, 0, size * 0.1, true);
-        ctx.restore();
+        const size = Math.min(30, l.size * css);
+        if (size < 8) continue;
+        const hw = (l.nome.length * size * 0.8) / css;
+        if (!near(l.x, l.y, hw, hw)) continue;
+        at(l.x, l.y, l.ang);
+        g.font = `700 ${Math.round(size)}px Sora, Inter, system-ui, sans-serif`;
+        g.lineWidth = Math.max(2, size / 6);
+        g.strokeStyle = `rgba(10,14,22,${0.55 * nA})`;
+        g.fillStyle = `rgba(255,255,255,${0.92 * nA})`;
+        spaced(g, l.nome.toUpperCase(), 0, 0, size * 0.1, true);
       }
     }
     // province e città
-    const pA = Math.min(1, Math.max(0, (sc - 1.5) / 0.6));
+    const pA = Math.min(1, Math.max(0, (css - 1.5) / 0.6));
     if (pA > 0) {
+      const cityA = Math.min(1, Math.max(0, (css - 2.8) / 0.8));
+      const m = 90 / css;
       for (const p of MAP.provinces) {
         const pr = s.province[p.id];
-        const [lx, ly] = this.toScreen(p.label[0], p.label[1]);
-        if (!onScreen(lx, ly, 80)) continue;
-        const sizePx = Math.sqrt(p.area) * 0.05 * sc / 4;
-        const big = sizePx > 1.2;
-        if (!big && sc < 3) continue;
-        const [cx, cy] = this.toScreen(p.city[0], p.city[1]);
-        const cityA = Math.min(1, Math.max(0, (sc - 2.8) / 0.8));
-        ctx.font = `600 ${Math.round(11 + Math.min(3, sc / 3))}px Inter, system-ui, sans-serif`;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = t > 0.5 ? `rgba(255,250,240,${0.85 * pA})` : `rgba(10,14,22,${0.7 * pA})`;
-        ctx.fillStyle = t > 0.5 ? `rgba(40,30,25,${0.9 * pA})` : `rgba(240,244,250,${0.9 * pA})`;
-        if (Math.hypot(lx - cx, ly - cy) > 26 || cityA < 0.5 || !pr.citta) spaced(ctx, pr.nome, lx, ly, 0.4, true);
+        if (!near(p.label[0], p.label[1], m, m) && !near(p.city[0], p.city[1], m, m)) continue;
+        const sizePx = Math.sqrt(p.area) * 0.05 * css / 4;
+        if (sizePx <= 1.2 && css < 3) continue;
+        const fs = Math.round(11 + Math.min(3, css / 3));
+        g.font = `600 ${fs}px Inter, system-ui, sans-serif`;
+        g.lineWidth = 3;
+        g.strokeStyle = t > 0.5 ? `rgba(255,250,240,${0.85 * pA})` : `rgba(10,14,22,${0.7 * pA})`;
+        g.fillStyle = t > 0.5 ? `rgba(40,30,25,${0.9 * pA})` : `rgba(240,244,250,${0.9 * pA})`;
+        const dist = Math.hypot(p.label[0] - p.city[0], p.label[1] - p.city[1]) * css;
+        if (dist > 26 || cityA < 0.5 || !pr.citta) { at(p.label[0], p.label[1]); spaced(g, pr.nome, 0, 0, 0.4, true); }
         if (cityA > 0 && pr.citta && !s.nazioni[pr.owner]?.libera) {
+          at(p.city[0], p.city[1]);
           const fort = fortLevel(s, pr);
-          ctx.globalAlpha = cityA;
-          ctx.fillStyle = s.nazioni[pr.owner]?.colore ?? '#fff';
-          ctx.strokeStyle = t > 0.5 ? '#2a1f18' : '#0b0f17';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          if (pr.capitale) star(ctx, cx, cy, 6.5); else if (fort > 0) ctx.rect(cx - 4, cy - 4, 8, 8); else ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
-          ctx.fill(); ctx.stroke();
-          ctx.font = `${pr.capitale ? 700 : 500} ${Math.round(10.5 + Math.min(3, sc / 4))}px Inter, system-ui, sans-serif`;
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = t > 0.5 ? 'rgba(255,250,240,0.85)' : 'rgba(10,14,22,0.8)';
-          ctx.fillStyle = t > 0.5 ? '#2a1f18' : '#f1f5f9';
-          spaced(ctx, pr.citta, cx, cy + 13, 0, true);
-          ctx.globalAlpha = 1;
+          g.globalAlpha = cityA;
+          g.fillStyle = s.nazioni[pr.owner]?.colore ?? '#fff';
+          g.strokeStyle = t > 0.5 ? '#2a1f18' : '#0b0f17';
+          g.lineWidth = 1.5;
+          g.beginPath();
+          if (pr.capitale) star(g, 0, 0, 6.5); else if (fort > 0) g.rect(-4, -4, 8, 8); else g.arc(0, 0, 3.6, 0, Math.PI * 2);
+          g.fill(); g.stroke();
+          g.font = `${pr.capitale ? 700 : 500} ${Math.round(10.5 + Math.min(3, css / 4))}px Inter, system-ui, sans-serif`;
+          g.lineWidth = 3;
+          g.strokeStyle = t > 0.5 ? 'rgba(255,250,240,0.85)' : 'rgba(10,14,22,0.8)';
+          g.fillStyle = t > 0.5 ? '#2a1f18' : '#f1f5f9';
+          spaced(g, pr.citta, 0, 13, 0, true);
+          g.globalAlpha = 1;
         }
       }
     }
+  }
+  private drawLabels(s: GameState) {
+    const ctx = this.ctx;
+    const onScreen = (x: number, y: number, m = 100) => x > -m && y > -m && x < this.w + m && y < this.h + m;
     // assedi
     for (const pr of Object.values(s.province)) {
       if (!pr.assedio) continue;
@@ -612,8 +633,13 @@ export class MapView {
   private drawUnits(s: GameState) {
     const ctx = this.ctx, sc = this.cam.scale;
     this.badges = []; this.battleSpots = [];
+    if (this.mode === 'neutro') return;
     const stack = new Map<string, number>();
-    const sorted = [...s.armate].sort((a, b) => (a.owner === s.giocatore ? 1 : 0) - (b.owner === s.giocatore ? 1 : 0) || (a.id === this.selArmy ? 1 : 0) - (b.id === this.selArmy ? 1 : 0));
+    const vis = this.fog && this.started ? visibleNodes(s) : null;
+    const me = s.nazioni[s.giocatore];
+    const friends = new Set([s.giocatore, ...(me?.alleati ?? []), ...(me?.signore ? [me.signore] : [])]);
+    const seen = (a: Army) => !vis || friends.has(a.owner) || s.nazioni[a.owner]?.signore === s.giocatore || vis.has(a.loc) || (!!a.path[0] && a.progress > 0 && vis.has(a.path[0]));
+    const sorted = s.armate.filter(seen).sort((a, b) => (a.owner === s.giocatore ? 1 : 0) - (b.owner === s.giocatore ? 1 : 0) || (a.id === this.selArmy ? 1 : 0) - (b.id === this.selArmy ? 1 : 0));
     for (const a of sorted) {
       const mine = a.owner === s.giocatore;
       const men = a.kind === 'mare' ? totalShips(a) : totalMen(a.units);
@@ -631,10 +657,9 @@ export class MapView {
       const w = ctx.measureText(txt).width + 28, h = 19;
       const bx = x - w / 2, by = y - h / 2;
       const sel = a.id === this.selArmy;
-      ctx.save();
-      ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+      // ombra semplice (le ombre sfocate del canvas costano molto sui telefoni)
+      roundRect(ctx, bx, by + 2, w, h, 5); ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
       roundRect(ctx, bx, by, w, h, 5); ctx.fillStyle = n?.ribelle ? '#1f1f22' : '#0f172a'; ctx.fill();
-      ctx.restore();
       roundRect(ctx, bx, by, 18, h, 5, true); ctx.fillStyle = n?.colore ?? '#888'; ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
       ctx.beginPath();
@@ -655,6 +680,7 @@ export class MapView {
       this.badges.push({ id: a.id, x: bx, y: by, w, h });
     }
     for (const b of s.battaglie) {
+      if (vis && !vis.has(b.loc)) continue;
       const [x, y] = this.toScreen(...nodePos(b.loc));
       const pulse = 1 + 0.15 * Math.sin(this.time * 6);
       ctx.beginPath(); ctx.arc(x, y + 6, 15 * pulse, 0, Math.PI * 2);

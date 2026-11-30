@@ -5,7 +5,7 @@ import { nationPop, provincesOf } from '../core/politics';
 import type { GameState } from '../core/types';
 import { fmtMen, totalMen } from '../core/util';
 import type { MapView } from '../render/mapview';
-import { h } from './dom';
+import { grab, h, sheetDrag } from './dom';
 
 export const SCENARI = [
   {
@@ -49,6 +49,8 @@ export class Menu {
   showMain() {
     this.clear();
     this.selecting = false;
+    // dietro il menu: il mondo senza Stati né eserciti, nessuno scenario
+    this.view.mode = 'neutro';
     this.view.centerOn(4300, 1500, Math.max(this.view.minScale(), Math.max(this.view.w / MAP.width, this.view.h / MAP.height) * 1.0));
     this.root = h('div', { class: 'menu' },
       h('div', { class: 'menu-box' },
@@ -74,9 +76,10 @@ export class Menu {
 
   showScenarios() {
     this.clear();
+    this.view.mode = 'neutro';
     const list = h('div', { class: 'scen-list' }, SCENARI.map((sc) => {
       const img = h('canvas', { class: 'scen-img', width: '640', height: '300' }) as HTMLCanvasElement;
-      this.withSat(() => this.paintSat(img, [3700, 1050, 5600, 1700], null));
+      this.paintPolitical(img, [3700, 1050, 5600, 1700]);
       return h('button', { class: 'scen glass', onclick: () => this.startSelection(sc.centro) },
         img, h('div', { class: 'scen-body' }, h('div', { class: 'scen-year' }, sc.anno), h('h2', null, sc.nome), h('p', null, sc.descr), h('span', { class: 'btn primary' }, 'Scegli lo scenario')));
     }), h('div', { class: 'note', style: 'text-align:center' }, 'Altri scenari arriveranno con le prossime ere.'));
@@ -88,6 +91,7 @@ export class Menu {
   private startSelection(centro: [number, number]) {
     this.clear();
     this.selecting = true;
+    this.view.mode = 'politico';
     this.view.centerOn(centro[0], centro[1], Math.max(this.view.cam.scale, 0.55));
     this.root = h('div', { class: 'select-hint glass' },
       h('button', { class: 'btn small', onclick: () => this.showScenarios() }, '←'),
@@ -97,14 +101,15 @@ export class Menu {
 
   // clic sulla mappa durante la scelta
   pick(pid: string | null) {
-    if (!this.selecting || !pid) return;
+    if (!this.selecting) return;
+    if (!pid) { this.card?.remove(); this.card = null; this.view.selProv = null; return; }
     const s = this.getState();
     const nid = s.province[pid]?.owner;
     const n = s.nazioni[nid];
     this.card?.remove();
     if (!n || n.libera) {
       this.view.selProv = pid;
-      this.card = h('div', { class: 'ccard glass' }, h('div', { class: 'cbody' }, h('h2', null, s.province[pid]?.nome ?? '—'),
+      this.card = h('div', { class: 'ccard glass small' }, h('div', { class: 'cbody' }, h('h2', null, s.province[pid]?.nome ?? '—'),
         h('p', { class: 'note' }, 'Terre senza uno Stato organizzato: qui vivono tribù e villaggi indipendenti. Non si possono guidare, ma potrai colonizzarle.')));
       this.ui.append(this.card);
       return;
@@ -119,20 +124,29 @@ export class Menu {
     const enemy = war ? (war.att.includes(nid) ? war.dif : war.att).map((x) => s.nazioni[x]?.nome).join(', ') : '';
     const img = h('canvas', { class: 'cimg', width: '720', height: '380' }) as HTMLCanvasElement;
     const fmtP = (k: number) => (k >= 1000 ? `${(k / 1000).toFixed(2).replace('.', ',')} mln` : `${Math.round(k)} mila`);
-    this.card = h('div', { class: 'ccard glass' },
+    const card = h('div', { class: 'ccard glass collapsed' },
+      grab(),
       h('div', { class: 'cimg-wrap' }, img, h('div', { class: 'cimg-title' }, h('span', { class: 'cdot', style: `background:${n.colore}` }), n.nome)),
-      h('div', { class: 'cbody' },
+      h('div', { class: 'cpick btns' },
+        h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
+        h('button', { class: 'btn', onclick: () => card.classList.toggle('collapsed') }, 'Dettagli')),
+      h('div', { class: 'cbody cmore' },
         h('p', { class: 'cdesc' }, DESCR[nid] ?? `${GOVERNI[n.governo]?.nome ?? ''} di cultura ${n.cultura}, guidata dalla ${n.dinastia}.`),
         h('div', { class: 'cgrid' },
           kv('Governo', GOVERNI[n.governo]?.nome ?? n.governo), kv(GOVERNI[n.governo]?.titolo ?? 'Capo', `${n.sovrano.nome}, ${Math.floor(n.sovrano.eta)} anni`),
           kv('Capitale', s.province[n.capitale]?.citta ?? '—'), kv('Province', String(provs.length)),
           kv('Popolazione', fmtP(pop)), kv('Esercito', `${fmtMen(men)} uomini${ships ? ` · ${Math.round(ships)} navi` : ''}`),
           kv('Tesoro', `${Math.round(n.oro)} talenti`), kv('Difficoltà', diff[1])),
-        war ? h('div', { class: 'cwarn' }, `Tra qualche mese: ${war.nome} contro ${enemy}.`) : null,
-        h('div', { class: 'btns', style: 'margin-top:12px' },
-          h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
-          h('button', { class: 'btn', onclick: () => { this.card?.remove(); this.card = null; this.view.selProv = null; } }, 'Chiudi'))));
-    this.ui.append(this.card);
+        war ? h('div', { class: 'cwarn' }, `Tra qualche mese: ${war.nome} contro ${enemy}.`) : null));
+    this.card = card;
+    // tendina: in su per i dati del paese, in giù per ridurla o chiuderla
+    sheetDrag(card, {
+      onClose: () => { if (this.card === card) { card.remove(); this.card = null; this.view.selProv = null; } },
+      collapsible: () => true,
+      isCollapsed: () => card.classList.contains('collapsed'),
+      setCollapsed: (v) => card.classList.toggle('collapsed', v),
+    });
+    this.ui.append(card);
     this.withSat(() => this.paintNation(img, nid));
   }
 
@@ -174,6 +188,42 @@ export class Menu {
     g.fillStyle = v; g.fillRect(0, 0, c.width, c.height);
     const lg = g.createLinearGradient(0, c.height * 0.55, 0, c.height);
     lg.addColorStop(0, 'rgba(5,8,16,0)'); lg.addColorStop(1, 'rgba(5,8,16,0.75)');
+    g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
+  }
+  // anteprima politica dello scenario (colori delle nazioni)
+  private paintPolitical(c: HTMLCanvasElement, rect: number[]) {
+    const g = c.getContext('2d')!;
+    const s = this.getState();
+    let [x0, y0, x1, y1] = rect;
+    const ar = c.width / c.height;
+    if ((x1 - x0) / (y1 - y0) > ar) { const hh = (x1 - x0) / ar, cy = (y0 + y1) / 2; y0 = cy - hh / 2; y1 = cy + hh / 2; }
+    else { const ww = (y1 - y0) * ar, cx = (x0 + x1) / 2; x0 = cx - ww / 2; x1 = cx + ww / 2; }
+    const sc = c.width / (x1 - x0);
+    g.fillStyle = '#142233'; g.fillRect(0, 0, c.width, c.height);
+    g.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+    for (const p of MAP.provinces) {
+      const b = p.bbox;
+      if (b[0] > x1 || b[2] < x0 || b[1] > y1 || b[3] < y0) continue;
+      const pth = this.view.provincePath(p.id);
+      if (!pth) continue;
+      const n = s.nazioni[s.province[p.id].owner];
+      g.fillStyle = n && !n.libera ? n.colore : '#3b4250';
+      g.fill(pth, 'evenodd');
+    }
+    g.strokeStyle = 'rgba(6,8,14,0.85)'; g.lineWidth = 1.2 / sc; g.lineJoin = 'round';
+    const own = MAP.provinces.map((p) => s.province[p.id].owner);
+    const nat = new Path2D();
+    for (let i = 0; i < ARCS.length; i++) {
+      const [a, b] = MAP.arcPairs[i];
+      if (b >= 0 && own[a] === own[b]) continue;
+      const arc = ARCS[i];
+      if (arc[0] < x0 - 200 || arc[0] > x1 + 200) continue;
+      for (let k = 0; k < arc.length; k += 2) k ? nat.lineTo(arc[k], arc[k + 1]) : nat.moveTo(arc[k], arc[k + 1]);
+    }
+    g.stroke(nat);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const lg = g.createLinearGradient(0, c.height * 0.5, 0, c.height);
+    lg.addColorStop(0, 'rgba(5,8,16,0)'); lg.addColorStop(1, 'rgba(5,8,16,0.6)');
     g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
   }
   private paintNation(c: HTMLCanvasElement, nid: string) {

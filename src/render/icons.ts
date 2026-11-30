@@ -26,5 +26,6 @@ export const ICON = {
   menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
   martello: svg('<path d="M14 6l4 4"/><path d="M12.5 4.5l7 7-2 2-7-7z"/><path d="M11 9L3 17l2 2 8-8"/>'),
   torre: svg('<path d="M6 21V9l-2-2V3h3v2h2V3h6v2h2V3h3v4l-2 2v12z"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/>'),
+  mercato: svg('<path d="M3.5 9h17l-2-5h-13z"/><path d="M5 9v11h14V9"/><path d="M9.5 20v-5.5h5V20"/><path d="M3.5 9c0 1.4 1.1 2.5 2.4 2.5S8.3 10.4 8.3 9c0 1.4 1.1 2.5 2.4 2.5S13.1 10.4 13.1 9c0 1.4 1.1 2.5 2.4 2.5S18 10.4 18 9"/>'),
   stella: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>'),
 };

@@ -1,12 +1,13 @@
 // Ciclo di simulazione: un passo = un giorno.
 import { aiArmies, aiDiplomacy, aiEconomy } from '../ai/ai';
-import { dailyProduction, monthlyEconomy } from './economy';
+import { dailyProduction, monthlyNation, monthlyPopulation } from './economy';
 import { battleDay, cleanupArmies, dailyMorale, monthlyMilitary, moveArmies, seaInterception, sieges, startBattles } from './military';
 import {
   applyElection, checkCapitals, checkPretenders, makePeace, monthlyDynasty, monthlyInternal, monthlyOpinion, monthlyVassals, rulerDies, scheduledWars,
 } from './politics';
 import type { GameEvent, GameState, Persona } from './types';
 import { bumpMods } from './mods';
+import { dailyMarket, monthlyMarket } from './market';
 
 function hash(id: string) {
   let h = 0;
@@ -27,6 +28,7 @@ export function tick(s: GameState) {
   for (const b of [...s.battaglie]) battleDay(s, b);
   sieges(s);
   dailyProduction(s);
+  dailyMarket(s);
   dailyMorale(s);
   cleanupArmies(s);
   for (const n of Object.values(s.nazioni)) {
@@ -35,8 +37,10 @@ export function tick(s: GameState) {
   }
   // le decisioni mensili dell'IA sono distribuite sui 30 giorni (niente picchi di calcolo)
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.id === s.giocatore || n.ribelle || n.libera) continue;
-    if ((hash(n.id) + s.giorno) % 30 === 0) { aiEconomy(s, n.id); aiDiplomacy(s, n.id, (e) => ask(s, e)); }
+    if (!n.viva || n.ribelle || n.libera) continue;
+    const h = (hash(n.id) + s.giorno) % 30;
+    if (h === 0) monthlyNation(s, n);
+    if (h === 0 && n.id !== s.giocatore) { aiEconomy(s, n.id); aiDiplomacy(s, n.id, (e) => ask(s, e)); }
   }
   checkPretenders(s);
   scheduledWars(s, (e) => ask(s, e));
@@ -47,7 +51,8 @@ export function tick(s: GameState) {
 
 function monthly(s: GameState) {
   const asker = (e: Omit<GameEvent, 'id'>) => ask(s, e);
-  monthlyEconomy(s);
+  monthlyPopulation(s);
+  monthlyMarket(s);
   monthlyMilitary(s);
   monthlyInternal(s);
   monthlyDynasty(s, asker);

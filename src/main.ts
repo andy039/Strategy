@@ -19,6 +19,7 @@ const game: Game = {
     this.started = true;
     this.speed = 0;
     menu.close();
+    view.mode = 'politico'; view.started = true;
     view.invalidate();
     app.afterStart();
   },
@@ -47,7 +48,7 @@ const game: Game = {
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const view = new MapView(canvas, () => game.state);
 const app = new App(game, view);
-const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); app.afterStart(); } });
+const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); view.mode = 'politico'; view.started = true; app.afterStart(); } });
 menu.showMain();
 // accesso per il debug dalla console del browser
 (window as unknown as Record<string, unknown>).ecumene = { game, app, view, get menu() { return menu; } };

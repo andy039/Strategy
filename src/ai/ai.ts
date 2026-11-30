@@ -2,7 +2,7 @@
 import { cultureOf, EDIFICI_LIST, type Edificio, type UnitType } from '../core/defs';
 import { availableTechs, budget, buildShips, buildingCost, canBuild, recruit, recruitableUnits, startBuilding } from '../core/economy';
 import { coastSeas, isSea, landNeighbors, seaCoasts, seaNeighbors } from '../core/map';
-import { armyStrength, canEnter, edgeDays, sameSide } from '../core/military';
+import { armyStrength, canEnter, edgeDays, MinHeap, sameSide } from '../core/military';
 import {
   aiAcceptsPeace, canDeclareWar, declareWar, demandVassal, hasClaim, leaveWar, makePeace, nationPower, neighborsOf, proposeAlliance,
   provincesOf, REBELS, sidePower, termsCost, warScore, type PeaceTerms,
@@ -28,11 +28,10 @@ export function distances(s: GameState, a: Army, maxDays = 60) {
   const dist = new Map<string, number>([[a.loc, 0]]);
   const prev = new Map<string, string>();
   const done = new Set<string>();
-  const open: [number, string][] = [[0, a.loc]];
-  while (open.length) {
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
-    const [d, u] = open.splice(bi, 1)[0];
+  const open = new MinHeap<string>();
+  open.push(0, a.loc);
+  while (open.size) {
+    const [d, u] = open.pop()!;
     if (done.has(u)) continue;
     done.add(u);
     for (const v of neighbors(s, a, u)) {
@@ -42,7 +41,7 @@ export function distances(s: GameState, a: Army, maxDays = 60) {
       if (a.kind === 'terra' && isSea(v)) w *= 1.3;
       const nd = d + w;
       if (nd > maxDays) continue;
-      if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); open.push([nd, v]); }
+      if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); open.push(nd, v); }
     }
   }
   const pathTo = (t: string) => {
