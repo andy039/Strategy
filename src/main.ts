@@ -7,7 +7,7 @@ import { App, type Game } from './ui/app';
 
 const SAVE_KEY = 'ecumene-salvataggio-v2';
 // giorni simulati al secondo per ciascuna velocità
-const DPS = [0, 1.5, 4, 9, 18, 36];
+const DPS = [0, 2, 6, 15];
 
 const game: Game = {
   state: createState('roma'),
@@ -137,6 +137,7 @@ canvas.addEventListener('wheel', (e) => {
 
 function handleClick(x: number, y: number, right: boolean) {
   const s = game.state;
+  if (app.layersOpen) { app.layersOpen = false; app.renderTop(); }
   if (!game.started) {
     const p = view.provinceAt(x, y);
     if (p) { const owner = s.province[p].owner; (app as unknown as { startPick: string }).startPick = owner; app.previewNation(owner); app.showStart();
@@ -170,7 +171,7 @@ window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
   if (!game.started) return;
   if (e.code === 'Space') { e.preventDefault(); game.setSpeed(game.speed === 0 ? 1 : 0); }
-  else if (/^Digit[1-5]$/.test(e.code)) game.setSpeed(Number(e.code.slice(5)));
+  else if (/^Digit[1-3]$/.test(e.code)) game.setSpeed(Number(e.code.slice(5)));
   else if (e.code === 'Escape') { if (app.targeting !== null) app.setTargeting(null); else if (document.querySelector('.tree')) app.closeTree(); else app.closePanel(); }
   else if (e.key === '+' || e.key === '=') view.zoomAt(view.w / 2, view.h / 2, 1.25);
   else if (e.key === '-') view.zoomAt(view.w / 2, view.h / 2, 0.8);

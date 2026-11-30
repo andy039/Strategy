@@ -1,6 +1,6 @@
 import { bestDemand, describeTerms } from '../ai/ai';
 import { EDIFICI, EDIFICI_LIST, SHIPS, TATTICHE, TERRAIN, TRATTI, UNITS, type Edificio, type ShipType, type Tattica, type UnitType } from '../core/defs';
-import { BENI, BENI_LIST, ERE, FOCUS, GOVERNI, LEGGI, RUOLI, TECH, TECHS, describeMods, techCost, tierEra, type Bene } from '../core/content';
+import { BENI, BENI_LIST, ERE, FOCUS, GOVERNI, LEGGI, RUOLI, TECH, TECHS, describeMods, techCost, tierEra, type Bene, type TechDef } from '../core/content';
 import { bumpMods, unlockedTactics } from '../core/mods';
 import {
   budget, buildShips, buildingCost, buildingMax, canBuild, canBuildShips, canRecruit, provinceKnowledge, provinceTax, provinceTrade, recruit, recruitCost, recruitableUnits, startBuilding,
@@ -62,6 +62,7 @@ export class App {
   private startEl: HTMLElement | null = null;
   private hintEl: HTMLElement | null = null;
   private inPanel = false;
+  layersOpen = false;
   private lastPanelKey = '';
   private lastPanelDay = -1;
   private treeEl: HTMLElement | null = null;
@@ -160,7 +161,7 @@ export class App {
       h('div', { class: `res ${cls}`, title }, icon(ic), h('span', { class: 'v' }, v), d ? h('span', { class: `d ${dcls}` }, d) : null);
     const r = n.ricerca ? TECH[n.ricerca] : null, rm = n.ricercaM ? TECH[n.ricercaM] : null;
     const stabColor = n.stabilita > 60 ? 'var(--good)' : n.stabilita > 35 ? 'var(--warn)' : 'var(--bad)';
-    const speeds = [0, 1, 2, 3, 4, 5].map((i) => h('button', {
+    const speeds = [0, 1, 2, 3].map((i) => h('button', {
       class: `spd ${i === 0 ? 'pause' : ''} ${this.game.speed === i ? 'on' : ''}`, title: i === 0 ? 'Pausa (Spazio)' : `Velocità ${i}`,
       onclick: () => this.game.setSpeed(i), html: i === 0 ? ICON.pausa : String(i),
     }));
@@ -182,25 +183,26 @@ export class App {
       h('div', { class: 'clock glass' },
         h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, START_YEAR)), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
         ...speeds,
+        h('div', { class: 'layers-wrap' },
+          h('button', { class: 'iconbtn' + (this.layersOpen ? ' on' : ''), title: 'Tipo di mappa', html: LAYERS_ICON, onclick: (e: Event) => { e.stopPropagation(); this.layersOpen = !this.layersOpen; this.renderTop(); } }),
+          this.layersOpen ? h('div', { class: 'layers glass' }, ([['politico', 'Politica', '#c8323c'], ['fisico', 'Fisica', '#a3bf7f'], ['diplomatico', 'Diplomatica', '#3b82f6'], ['malcontento', 'Malcontento', '#f59e0b'], ['beni', 'Risorse', '#b04fc2']] as [MapMode, string, string][]).map(([m, nome, col]) =>
+            h('button', { class: 'layer' + (this.view.mode === m ? ' on' : ''), onclick: (e: Event) => { e.stopPropagation(); this.view.mode = m; this.layersOpen = false; this.renderTop(); } },
+              h('span', { class: 'lthumb', style: `background:${col}` }), nome))) : null),
         h('button', { class: 'iconbtn', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
     );
   }
 
   renderSide() {
-    const mode = (m: MapMode, ic: string, tip: string) => h('button', { class: `tool ${this.view.mode === m ? 'on' : ''}`, onclick: () => { this.view.mode = m; this.renderSide(); } }, icon(ic), h('span', { class: 'tip' }, tip));
     const pan = (k: PanelRef['k'], ic: string, tip: string, dot = false) => h('button', {
       class: `tool ${this.panel?.k === k && (k !== 'nation' || (this.panel as { id: string }).id === this.s.giocatore) ? 'on' : ''}`,
-      onclick: () => (this.panel?.k === k ? this.closePanel() : this.open(k === 'nation' ? { k, id: this.s.giocatore } : ({ k } as PanelRef))),
+      onclick: () => { this.closeTree(); if (this.panel?.k === k && (k !== 'nation' || (this.panel as { id: string }).id === this.s.giocatore)) this.closePanel(); else this.open(k === 'nation' ? { k, id: this.s.giocatore } : ({ k } as PanelRef)); },
     }, icon(ic), h('span', { class: 'tip' }, tip), dot ? h('i', { class: 'dot' }) : null);
     const atw = warsOf(this.s, this.s.giocatore).length > 0;
     const noRes = !this.me.ricerca || !this.me.ricercaM;
     this.side.className = 'sidebar glass';
     this.side.replaceChildren(
-      mode('politico', ICON.mappa, 'Mappa politica'), mode('diplomatico', ICON.globo, 'Mappa diplomatica'),
-      mode('malcontento', ICON.fuoco, 'Malcontento'), mode('beni', ICON.oro, 'Risorse delle province'),
-      h('div', { class: 'sep' }),
       pan('nation', ICON.corona, 'Il nostro Stato e la dinastia'), pan('stato', ICON.stabilita, 'Governo, leggi e consiglio'), pan('economia', ICON.oro, 'Economia e province'),
-      pan('diplo', ICON.stretta, 'Diplomazia', atw), h('button', { class: 'tool', onclick: () => this.openTree('civile') }, icon(ICON.provetta), h('span', { class: 'tip' }, 'Alberi tecnologici'), noRes ? h('i', { class: 'dot' }) : null),
+      pan('diplo', ICON.stretta, 'Diplomazia', atw), h('button', { class: 'tool' + (this.treeEl ? ' on' : ''), onclick: () => (this.treeEl ? this.closeTree() : (this.closePanel(), this.openTree('civile'))) }, icon(ICON.provetta), h('span', { class: 'tip' }, 'Alberi tecnologici'), noRes ? h('i', { class: 'dot' }) : null),
       pan('armies', ICON.spada, 'Eserciti, flotte e generali'), pan('log', ICON.lista, 'Cronache'),
     );
   }
@@ -684,38 +686,101 @@ export class App {
   }
   openTree(ramo: 'civile' | 'militare') {
     this.treeRamo = ramo;
+    const first = !this.treeEl;
     this.renderTree();
+    if (first) this.renderSide();
   }
-  closeTree() { this.treeEl?.remove(); this.treeEl = null; }
+  closeTree() { if (!this.treeEl) return; this.treeEl.remove(); this.treeEl = null; this.renderSide(); }
   renderTree() {
     const me = this.me, s = this.s;
     const b = budget(s, me.id);
     const ramo = this.treeRamo;
     const techs = TECHS.filter((t) => t.ramo === ramo);
-    const CW = 196, CH = 74, GX = 46, GY = 16, PADX = 24, PADY = 54;
-    const byTier: Record<number, typeof techs> = {};
-    for (const t of techs) (byTier[t.tier] ??= []).push(t);
+    const CW = 196, CH = 74, GX = 78, GY = 34, PADX = 24, PADY = 70;
+    // ordinamento per baricentro: ogni tecnologia vicino ai suoi prerequisiti e ai suoi successori
+    const tiers: TechDef[][] = [];
+    for (const t of techs) (tiers[t.tier] ??= []).push(t);
+    const row: Record<string, number> = {};
+    tiers.forEach((l) => l.forEach((t, i) => (row[t.id] = i)));
+    const kids: Record<string, string[]> = {};
+    for (const t of techs) for (const r of t.req) (kids[r] ??= []).push(t.id);
+    const avg = (ids: string[]) => ids.length ? ids.reduce((a, x) => a + (row[x] ?? 0), 0) / ids.length : -1;
+    for (let it = 0; it < 6; it++) {
+      for (const l of it % 2 ? [...tiers].reverse() : tiers) {
+        if (!l) continue;
+        const key = (t: TechDef) => { const v = avg(it % 2 ? (kids[t.id] ?? []) : t.req.filter((r) => row[r] !== undefined)); return v < 0 ? row[t.id] : v; };
+        l.sort((x, y) => key(x) - key(y) || row[x.id] - row[y.id]);
+        l.forEach((t, i) => (row[t.id] = i));
+      }
+    }
+    const left = (tier: number) => PADX + tier * (CW + GX);
+    const top = (r: number) => PADY + r * (CH + GY);
     const pos: Record<string, [number, number]> = {};
-    for (const [tier, list] of Object.entries(byTier)) list.forEach((t, i) => (pos[t.id] = [PADX + Number(tier) * (CW + GX), PADY + i * (CH + GY)]));
-    const maxRows = Math.max(...Object.values(byTier).map((l) => l.length));
+    for (const t of techs) pos[t.id] = [left(t.tier), top(row[t.id])];
+    const maxRows = Math.max(...tiers.filter(Boolean).map((l) => l.length));
     const width = PADX * 2 + 8 * (CW + GX), height = PADY + maxRows * (CH + GY) + 20;
+    // frecce ortogonali in corsie separate
+    interface E { from: TechDef; to: TechDef; xs: number; ys: number; xe: number; ye: number; c1?: number; c2?: number; lane?: number; gapRow?: number }
+    const edges: E[] = [];
+    for (const t of techs) for (const r of t.req) if (TECH[r]?.ramo === ramo) edges.push({ from: TECH[r], to: t, xs: 0, ys: 0, xe: 0, ye: 0 });
+    const outs: Record<string, E[]> = {}, ins: Record<string, E[]> = {};
+    for (const e of edges) { (outs[e.from.id] ??= []).push(e); (ins[e.to.id] ??= []).push(e); }
+    const port = (list: E[], e: E, sortKey: (x: E) => number) => { const l = [...list].sort((a, b) => sortKey(a) - sortKey(b)); const i = l.indexOf(e); return (i - (l.length - 1) / 2) * Math.min(12, 44 / Math.max(1, l.length)); };
+    for (const e of edges) {
+      e.xs = pos[e.from.id][0] + CW; e.ys = pos[e.from.id][1] + CH / 2 + port(outs[e.from.id], e, (x) => row[x.to.id] + x.to.tier * 0.01);
+      e.xe = pos[e.to.id][0]; e.ye = pos[e.to.id][1] + CH / 2 + port(ins[e.to.id], e, (x) => row[x.from.id] + x.from.tier * 0.01);
+    }
+    // corsie verticali nei canali tra le colonne
+    const chans: Record<number, { e: E; which: 1 | 2; y: number }[]> = {};
+    for (const e of edges) {
+      (chans[e.from.tier] ??= []).push({ e, which: 1, y: e.ys });
+      if (e.to.tier - e.from.tier > 1) (chans[e.to.tier - 1] ??= []).push({ e, which: 2, y: e.ye });
+    }
+    for (const [c, list] of Object.entries(chans)) {
+      list.sort((a, b) => a.y - b.y);
+      const x0 = left(Number(c)) + CW;
+      list.forEach((it, i) => { const x = x0 + (GX * (i + 1)) / (list.length + 1); if (it.which === 1) it.e.c1 = x; else it.e.c2 = x; });
+    }
+    // corsie orizzontali negli spazi tra le righe (solo per frecce che saltano colonne)
+    const gaps: Record<number, E[]> = {};
+    for (const e of edges) if (e.to.tier - e.from.tier > 1) { e.gapRow = row[e.to.id]; (gaps[e.gapRow] ??= []).push(e); }
+    for (const list of Object.values(gaps)) list.forEach((e, i) => (e.lane = i));
+    const rounded = (pts: [number, number][]) => {
+      let d = `M${pts[0][0]},${pts[0][1]}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [px, py] = pts[i - 1], [x, y] = pts[i], [nx, ny] = pts[i + 1];
+        const r = Math.min(7, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
+        const ax = x - Math.sign(x - px) * r, ay = y - Math.sign(y - py) * r, bx = x + Math.sign(nx - x) * r, by = y + Math.sign(ny - y) * r;
+        d += ` L${ax},${ay} Q${x},${y} ${bx},${by}`;
+      }
+      return d + ` L${pts[pts.length - 1][0]},${pts[pts.length - 1][1]}`;
+    };
     const cur = ramo === 'civile' ? me.ricerca : me.ricercaM;
     const prog = ramo === 'civile' ? me.progC : me.progM;
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', String(width)); svg.setAttribute('height', String(height));
+    svg.setAttribute('class', 'tree-svg');
     svg.setAttribute('style', 'position:absolute;left:0;top:0;width:' + width + 'px;height:' + height + 'px;pointer-events:none');
-    for (const t of techs) for (const r of t.req) {
-      if (!pos[r]) continue;
-      const [x1, y1] = pos[r], [x2, y2] = pos[t.id];
+    for (const e of edges) {
+      let pts: [number, number][];
+      if (e.to.tier - e.from.tier <= 1) pts = [[e.xs, e.ys], [e.c1!, e.ys], [e.c1!, e.ye], [e.xe, e.ye]];
+      else {
+        const n = gaps[e.gapRow!].length;
+        const yg = top(e.gapRow!) - GY + (GY * (e.lane! + 1)) / (n + 1);
+        pts = [[e.xs, e.ys], [e.c1!, e.ys], [e.c1!, yg], [e.c2!, yg], [e.c2!, e.ye], [e.xe, e.ye]];
+      }
       const path = document.createElementNS(ns, 'path');
-      const sx = x1 + CW, sy = y1 + CH / 2, ex = x2, ey = y2 + CH / 2, mx = (sx + ex) / 2;
-      path.setAttribute('d', `M${sx},${sy} C${mx},${sy} ${mx},${ey} ${ex},${ey}`);
-      const done = me.tech.includes(r);
-      path.setAttribute('stroke', done ? 'rgba(56,189,248,.7)' : 'rgba(148,163,184,.25)');
-      path.setAttribute('stroke-width', done ? '2' : '1.5'); path.setAttribute('fill', 'none');
+      path.setAttribute('d', rounded(pts));
+      const done = me.tech.includes(e.from.id);
+      path.setAttribute('class', done ? 'edge done' : 'edge');
+      path.dataset.a = e.from.id; path.dataset.b = e.to.id;
       svg.append(path);
     }
+    const focus = (id: string | null) => {
+      svg.classList.toggle('focus', !!id);
+      svg.querySelectorAll('path').forEach((p) => p.classList.toggle('hl', !!id && ((p as SVGPathElement).dataset.a === id || (p as SVGPathElement).dataset.b === id)));
+    };
     const canvas = h('div', { style: `position:relative;width:${width}px;height:${height}px` });
     canvas.append(svg);
     for (let e = 0; e < ERE.length; e++) {
@@ -732,6 +797,7 @@ export class App {
         class: `tnode ${done ? 'done' : avail ? 'avail' : 'locked'} ${active ? 'active' : ''}`,
         style: `left:${x}px;top:${y}px;width:${CW}px;height:${CH}px`,
         title: eff.join('\n'),
+        onmouseenter: () => focus(t.id), onmouseleave: () => focus(null),
         onclick: () => { if (!avail) return; bumpMods(); if (ramo === 'civile') me.ricerca = t.id; else me.ricercaM = t.id; this.renderTree(); this.renderTop(); this.renderSide(); },
       }, h('div', { class: 'tn' }, t.nome), h('div', { class: 'te' }, eff.slice(0, 2).join(' · ')),
         h('div', { class: 'tc' }, done ? 'Scoperta' : `${techCost(t)} sapere`),
@@ -977,3 +1043,5 @@ const UNIT_LABEL: Record<string, string> = { catafratti: 'la cavalleria pesante'
 function kv(k: string, v: string, bad = false) {
   return h('div', { class: 'kv' }, h('span', { class: 'k' }, k), h('span', { class: 'v', style: bad ? 'color:var(--bad)' : '' }, v));
 }
+
+const LAYERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" opacity=".6"/></svg>';

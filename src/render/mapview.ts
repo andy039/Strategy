@@ -19,7 +19,7 @@ const PHYS_LABELS: [string, number, number, number][] = [
 ];
 const BENE_COL: Record<string, string> = { grano: '#e3c55a', bestiame: '#b5834f', ferro: '#7c8794', legname: '#3f8f4f', pietra: '#b9b2a6', lusso: '#b04fc2' };
 
-export type MapMode = 'politico' | 'diplomatico' | 'malcontento' | 'beni';
+export type MapMode = 'politico' | 'fisico' | 'diplomatico' | 'malcontento' | 'beni';
 interface Badge { id: number; x: number; y: number; w: number; h: number }
 interface Feat { bb: number[]; path: Path2D; r?: number }
 interface Phys {
@@ -173,8 +173,10 @@ export class MapView {
     for (const b of this.battleSpots) if (Math.hypot(sx - b.x, sy - b.y) < 18) return b.id;
     return null;
   }
+  // mappa fisica: sempre in modalità "fisico", altrimenti solo a zoom molto ravvicinato
   physicalBlend(sc = this.cam.scale) {
-    const t = Math.min(1, Math.max(0, (sc - 1.5) / (3.2 - 1.5)));
+    const [a, b] = this.mode === 'fisico' ? [0.15, 0.4] : [7, 11];
+    const t = Math.min(1, Math.max(0, (sc - a) / (b - a)));
     return t * t * (3 - 2 * t);
   }
 
@@ -513,19 +515,6 @@ export class MapView {
     const ctx = this.ctx, sc = this.cam.scale;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const onScreen = (x: number, y: number, m = 100) => x > -m && y > -m && x < this.w + m && y < this.h + m;
-    // mari
-    const seaA = Math.min(1, Math.max(0, (sc - 0.25) / 0.3)) * (sc > 6 ? Math.max(0, 1 - (sc - 6) / 2) : 1);
-    if (seaA > 0) {
-      ctx.font = `italic 500 ${Math.round(11 + Math.min(3, sc))}px Inter, system-ui, sans-serif`;
-      ctx.fillStyle = t > 0.5 ? `rgba(30,70,110,${0.75 * seaA})` : `rgba(140,180,215,${0.6 * seaA})`;
-      for (const se of MAP.seas) {
-        const big = se.bbox[2] - se.bbox[0] > 300;
-        if (!big && sc < 0.6) continue;
-        const [x, y] = this.toScreen(se.label[0], se.label[1]);
-        if (!onScreen(x, y)) continue;
-        spaced(ctx, SEA_NAME[se.id].toUpperCase(), x, y, 1.5);
-      }
-    }
     // rilievi
     if (t > 0.05) {
       ctx.fillStyle = `rgba(80,55,35,${0.6 * t})`;
