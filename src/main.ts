@@ -4,6 +4,7 @@ import { createState } from './core/state';
 import type { GameState } from './core/types';
 import { MapView } from './render/mapview';
 import { App, type Game } from './ui/app';
+import { Menu } from './ui/menu';
 
 const SAVE_KEY = 'ecumene-salvataggio-v2';
 // giorni simulati al secondo per ciascuna velocità
@@ -17,6 +18,8 @@ const game: Game = {
     this.state = createState(nid);
     this.started = true;
     this.speed = 0;
+    menu.close();
+    view.invalidate();
     app.afterStart();
   },
   save() {
@@ -44,9 +47,10 @@ const game: Game = {
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const view = new MapView(canvas, () => game.state);
 const app = new App(game, view);
-app.showStart();
+const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); app.afterStart(); } });
+menu.showMain();
 // accesso per il debug dalla console del browser
-(window as unknown as Record<string, unknown>).ecumene = { game, app, view };
+(window as unknown as Record<string, unknown>).ecumene = { game, app, view, get menu() { return menu; } };
 
 // ——— ciclo principale ———
 let acc = 0, last = performance.now(), uiT = 0, lastYear = 0;
@@ -65,6 +69,7 @@ function frame(now: number) {
     const y = Math.floor(game.state.giorno / 360);
     if (y !== lastYear) { lastYear = y; game.save(); }
   }
+  if (!game.started && !menu.selecting) { view.cam.x += dt * 8 / view.cam.scale; if (view.cam.x > 6500) view.cam.x = 1500; }
   view.frac = game.speed > 0 ? acc : 0;
   view.draw(dt);
   uiT += dt;
@@ -74,6 +79,9 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 window.addEventListener('resize', () => { view.resize(); view.clamp(); });
+// ogni interazione con l'interfaccia può cambiare ciò che è disegnato (ordini, reclutamenti, pannelli)
+for (const ev of ['pointerup', 'keydown', 'change']) document.addEventListener(ev, () => view.invalidate(), true);
+document.fonts?.ready.then(() => view.invalidate());
 
 // ——— input: mouse, tocco, rotella ———
 const pointers = new Map<number, { x: number; y: number }>();
@@ -139,10 +147,7 @@ function handleClick(x: number, y: number, right: boolean) {
   const s = game.state;
   if (app.layersOpen) { app.layersOpen = false; app.renderTop(); }
   if (!game.started) {
-    const p = view.provinceAt(x, y);
-    if (p) { const owner = s.province[p].owner; (app as unknown as { startPick: string }).startPick = owner; app.previewNation(owner); app.showStart();
-// accesso per il debug dalla console del browser
-(window as unknown as Record<string, unknown>).ecumene = { game, app, view }; }
+    if (menu.selecting) menu.pick(view.provinceAt(x, y));
     return;
   }
   const node = view.provinceAt(x, y) ?? view.seaAt(x, y);

@@ -59,7 +59,6 @@ export class App {
   private tip = h('div', { class: 'hover-tip glass', style: 'display:none' });
   private scaleEl = h('div', { class: 'scale' });
   modalEl: HTMLElement | null = null;
-  private startEl: HTMLElement | null = null;
   private hintEl: HTMLElement | null = null;
   private inPanel = false;
   layersOpen = false;
@@ -74,7 +73,6 @@ export class App {
   private diploSel: string | null = null;
   private peaceDraft: { war: number; tipo: PeaceTerms['tipo']; province: string[]; oro: number } | null = null;
   private logFilter = 'tutti';
-  private startPick = 'roma';
   private msg: { text: string; ok: boolean; t: number } | null = null;
 
   constructor(public game: Game, public view: MapView) {
@@ -83,49 +81,7 @@ export class App {
   get s() { return this.game.state; }
   get me() { return this.s.nazioni[this.s.giocatore]; }
 
-  // ——— schermata iniziale ———
-  showStart() {
-    this.top.replaceChildren(); this.side.replaceChildren();
-    this.closePanel();
-    const s = this.s;
-    const list = h('div', { class: 'list' });
-    const majors = MAJORS.filter((id) => s.nazioni[id]);
-    const others = Object.values(s.nazioni).filter((n) => !MAJORS.includes(n.id) && !n.ribelle && !n.libera).sort((a, b) => a.nome.localeCompare(b.nome)).map((n) => n.id);
-    const card = (id: string) => {
-      const n = s.nazioni[id];
-      const provs = provincesOf(s, id).length;
-      const pop = nationPop(s, id);
-      const diff = pop > 2000 ? ['f', 'Facile'] : pop > 700 ? ['m', 'Media'] : ['d', 'Difficile'];
-      const el = h('button', { class: 'ncard' + (id === this.startPick ? ' on' : ''), onclick: () => { this.startPick = id; this.previewNation(id); this.showStart(); } },
-        h('div', { class: 'sw', style: `background:${n.colore}` }, initials(n.nome)),
-        h('div', { style: 'min-width:0' }, h('div', { class: 'nm' }, n.nome), h('div', { class: 's' }, `${n.sovrano.nome} · ${provs} province · ${fmtPop(pop)}`)),
-        h('span', { class: `diff ${diff[0]}` }, diff[1]));
-      return el;
-    };
-    list.append(...majors.map(card), h('div', { class: 'note', style: 'margin:8px 2px 2px' }, 'Altri popoli'), ...others.map(card));
-    const n = s.nazioni[this.startPick];
-    const el = h('div', { class: 'start' },
-      h('div', { class: 'hero' }, h('h1', null, 'ECUMENE'), h('div', { class: 'tag-line' }, 'Il mondo nel 264 a.C. — strategia politica e militare in tempo reale')),
-      h('div', { class: 'pick glass' },
-        h('h2', null, 'Scegli il tuo popolo'),
-        h('div', { class: 'note' }, 'Guiderai uno Stato e la sua dinastia o classe dirigente, ovunque nel mondo. Non c’è vittoria né sconfitta: la storia continua finché vuoi. Puoi anche cliccare una provincia sulla mappa.'),
-        list,
-        h('div', { class: 'note', style: 'margin-bottom:10px' }, h('b', { style: `color:${n.colore}` }, n.nome), ` — ${GOVERNI[n.governo]?.nome ?? GOV[n.governo]}, ${n.dinastia}. Al potere: ${n.sovrano.nome} (${Math.floor(n.sovrano.eta)} anni).`),
-        h('div', { class: 'btns' },
-          h('button', { class: 'btn primary', onclick: () => this.game.start(this.startPick) }, 'Inizia la partita'),
-          this.game.hasSave() ? h('button', { class: 'btn', onclick: () => { if (this.game.load()) this.afterStart(); } }, 'Continua la partita salvata') : null)));
-    this.startEl?.remove();
-    this.startEl = el;
-    this.ui.append(el);
-  }
-  previewNation(id: string) {
-    const n = this.s.nazioni[id];
-    const c = MP[n.capitale];
-    this.view.selProv = n.capitale;
-    if (c) this.view.centerOn(c.label[0] + (window.innerWidth > 760 ? 200 / this.view.cam.scale : 0), c.label[1], Math.max(this.view.cam.scale, 0.55));
-  }
   afterStart() {
-    this.startEl?.remove(); this.startEl = null;
     this.view.selProv = null;
     this.lastLog = this.s.log[this.s.log.length - 1] ?? null;
     this.renderSide();
@@ -145,7 +101,7 @@ export class App {
       `${n.nome}, 264 a.C. Al potere c’è ${n.sovrano.nome} (${GOVERNI[n.governo]?.nome.toLowerCase()}). Governi ${provincesOf(s, n.id).length} province con ${fmtPop(nationPop(s, n.id))} di abitanti.`,
       neigh.length ? `Confini con: ${neigh.join(', ')}.` : '',
       war ? `Attenzione: i rapporti con ${enemy} stanno precipitando. Tra circa ${Math.round(war.giorno / 30)} mesi scoppierà la ${war.nome}: hai tempo per prepararti.` : 'Per ora nessuna guerra ti minaccia: nei primi anni nessuna potenza ti dichiarerà guerra.',
-      'Il gioco è in pausa. Scegli le ricerche nell’albero tecnologico, controlla il governo e le scorte di grano, poi premi 1–5 per far scorrere il tempo.',
+      'Il gioco è in pausa. Scegli le ricerche nell’albero tecnologico, controlla il governo e le scorte di grano, poi premi 1–3 per far scorrere il tempo.',
     ].filter(Boolean).join('\n\n');
     askEvent(s, { tipo: 'info', per: n.id, titolo: `Benvenuto, ${GOVERNI[n.governo]?.titolo.toLowerCase() ?? 'sovrano'}`, testo, scelte: [{ testo: 'Iniziamo', azione: 'ok' }] });
   }

@@ -630,6 +630,82 @@ async function main() {
   fs.writeFileSync(OUT_JSON, JSON.stringify(out));
   say(`world.json ${(fs.statSync(OUT_JSON).size / 1e6).toFixed(2)} MB, ${provinces.length} province`);
 
+  // ——— 9b. Immagine satellitare realistica (per le schede dei paesi) ———
+  {
+    const RS = 8192 / W; // stessa risoluzione della griglia
+    const lc = createCanvas(W, H), lx = lc.getContext('2d');
+    lx.fillStyle = '#000'; lx.fillRect(0, 0, W, H);
+    lx.fillStyle = '#fff'; fillGeo(lx, land.features, 1); fillGeo(lx, islands.features, 1);
+    lx.fillStyle = '#000'; fillGeo(lx, lakes.features, 1);
+    const ld = lx.getImageData(0, 0, W, H).data;
+    const gc = createCanvas(W, H), gx = gc.getContext('2d');
+    gx.fillStyle = '#000'; gx.fillRect(0, 0, W, H); gx.fillStyle = '#fff';
+    fillGeo(gx, (await geo('ne_10m_glaciated_areas')).features, 1);
+    const gd = gx.getImageData(0, 0, W, H).data;
+    // aridità: maschera dei deserti molto sfumata (a un quarto di risoluzione) + fascia subtropicale
+    const W4 = W2 >> 1, H4 = H2 >> 1;
+    let arid = new Float32Array(W4 * H4);
+    for (let y = 0; y < H4; y++) for (let x = 0; x < W4; x++) arid[y * W4 + x] = desert2[(y * 2) * W2 + x * 2];
+    for (let k = 0; k < 3; k++) {
+      const o = new Float32Array(W4 * H4), o2 = new Float32Array(W4 * H4), R = 9;
+      for (let y = 0; y < H4; y++) { let sum = 0; for (let x = -R; x < W4 + R; x++) { if (x + R < W4) sum += arid[y * W4 + Math.min(W4 - 1, x + R)]; if (x - R - 1 >= 0) sum -= arid[y * W4 + x - R - 1]; if (x >= 0 && x < W4) o[y * W4 + x] = sum / (2 * R + 1); } }
+      for (let x = 0; x < W4; x++) { let sum = 0; for (let y = -R; y < H4 + R; y++) { if (y + R < H4) sum += o[Math.min(H4 - 1, y + R) * W4 + x]; if (y - R - 1 >= 0) sum -= o[(y - R - 1) * W4 + x]; if (y >= 0 && y < H4) o2[y * W4 + x] = sum / (2 * R + 1); } }
+      arid = o2;
+    }
+    const aridAt = (x: number, y: number) => {
+      const fx = x / 4, fy = y / 4, ix = Math.min(W4 - 2, Math.floor(fx)), iy = Math.min(H4 - 2, Math.floor(fy)), tx = fx - ix, ty = fy - iy;
+      return (arid[iy * W4 + ix] * (1 - tx) + arid[iy * W4 + ix + 1] * tx) * (1 - ty) + (arid[(iy + 1) * W4 + ix] * (1 - tx) + arid[(iy + 1) * W4 + ix + 1] * tx) * ty;
+    };
+    const VEG: [number, [number, number, number]][] = [[0, [36, 78, 38]], [10, [52, 90, 44]], [18, [98, 110, 60]], [30, [112, 116, 70]], [40, [78, 102, 56]], [50, [62, 92, 50]], [58, [44, 70, 46]], [65, [92, 98, 76]], [72, [140, 138, 120]]];
+    const vegAt = (alat: number): [number, number, number] => {
+      for (let k = 1; k < VEG.length; k++) if (alat <= VEG[k][0]) { const [a0, c0] = VEG[k - 1], [a1, c1] = VEG[k]; const t = (alat - a0) / (a1 - a0); return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t]; }
+      return VEG[VEG.length - 1][1];
+    };
+    type C3 = [number, number, number];
+    const mix = (a: C3, b: C3, t: number): C3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    const img = new Uint8ClampedArray(W * H * 4);
+    const az = (315 * Math.PI) / 180, alt = (40 * Math.PI) / 180;
+    const Lx = Math.sin(az) * Math.cos(alt), Ly = -Math.cos(az) * Math.cos(alt), Lz = Math.sin(alt);
+    for (let y = 0; y < H; y++) {
+      const lat = latOf(y), alat = Math.abs(lat);
+      const mpp = (40075016 / W) * Math.cos((lat * Math.PI) / 180);
+      // vegetazione per fascia climatica
+      const veg: C3 = vegAt(alat);
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x, o = i * 4;
+        const e = elev[i];
+        const ex = elev[y * W + Math.min(W - 1, x + 1)] - elev[y * W + Math.max(0, x - 1)];
+        const ey = elev[Math.min(H - 1, y + 1) * W + x] - elev[Math.max(0, y - 1) * W + x];
+        const isLand = ld[o] > 127;
+        const zf = isLand ? 5 : 1.2;
+        const nx = (-ex * zf) / (2 * mpp), ny = (-ey * zf) / (2 * mpp);
+        const shade = (nx * Lx + ny * Ly + Lz) / Math.hypot(nx, ny, 1);
+        const sf = Math.max(0.35, 1 + 1.25 * (shade - Lz));
+        let c: C3;
+        if (isLand) {
+          const h = Math.max(0, e);
+          const a = Math.min(1, aridAt(x, y) * 1.6);
+          c = mix(veg, h > 1500 ? [168, 140, 104] : [206, 176, 128], a);
+          c = mix(c, [124, 108, 92], Math.min(1, Math.max(0, (h - 1200) / 1800)));
+          const snowLine = 5200 - alat * 55;
+          if (h > snowLine || gd[o] > 127) c = mix(c, [240, 242, 245], gd[o] > 127 ? 0.92 : Math.min(1, (h - snowLine) / 500));
+          c = [c[0] * sf, c[1] * sf, c[2] * sf];
+        } else {
+          const depth = Math.max(0, -e);
+          c = depth < 60 ? mix([64, 140, 160], [32, 94, 132], depth / 60) : depth < 1500 ? mix([32, 94, 132], [16, 52, 90], (depth - 60) / 1440) : mix([16, 52, 90], [10, 32, 64], Math.min(1, (depth - 1500) / 3000));
+          const s2 = 1 + 0.4 * (shade - Lz);
+          c = [c[0] * s2, c[1] * s2, c[2] * s2];
+        }
+        img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; img[o + 3] = 255;
+      }
+    }
+    const rc = createCanvas(W, H), rx = rc.getContext('2d');
+    const rid = rx.createImageData(W, H); rid.data.set(img); rx.putImageData(rid, 0, 0);
+    fs.writeFileSync(path.join(ROOT, 'public/map/satellite.jpg'), await rc.encode('jpeg', 72));
+    say(`satellite.jpg ${(fs.statSync(path.join(ROOT, 'public/map/satellite.jpg')).size / 1e6).toFixed(2)} MB`);
+    void RS;
+  }
+
   // ——— 10. Mappa fisica stilizzata ———
   const LAND_T = [200, 500, 1000, 1800, 2800, 4000];
   const SEA_T = [150, 1000, 3000];

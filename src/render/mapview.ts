@@ -114,7 +114,10 @@ export class MapView {
   }
 
   resize() {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    // sui telefoni ad alta densità la risoluzione è limitata: la differenza non si vede, il costo sì
+    const small = Math.min(window.innerWidth, window.innerHeight) < 700;
+    this.dpr = Math.min(small ? 1.75 : 2, window.devicePixelRatio || 1);
+    this.lastSig = '';
     this.w = this.canvas.clientWidth; this.h = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.w * this.dpr); this.canvas.height = Math.round(this.h * this.dpr);
   }
@@ -144,6 +147,7 @@ export class MapView {
   toWorld(sx: number, sy: number): [number, number] { return [this.cam.x + sx / this.cam.scale, this.cam.y + sy / this.cam.scale]; }
   toScreen(x: number, y: number): [number, number] { return [(x - this.cam.x) * this.cam.scale, (y - this.cam.y) * this.cam.scale]; }
 
+  provincePath(id: string) { return this.provPath.get(id); }
   provinceAt(sx: number, sy: number): string | null {
     const [x, y] = this.toWorld(sx, sy);
     for (const p of MAP.provinces) {
@@ -181,12 +185,14 @@ export class MapView {
   }
 
   // ——— confini ed etichette delle nazioni ———
+  private polVer = 0;
   private refreshPolitics(s: GameState) {
     let sig = '';
     for (const p of MAP.provinces) sig += s.province[p.id].owner + ',';
     sig += Object.values(s.nazioni).map((n) => n.nome).join(',');
     if (sig === this.sig) return;
     this.sig = sig;
+    this.polVer++;
     this.nationLabels = [];
     const byOwner = new Map<string, string[]>();
     for (const p of Object.values(s.province)) (byOwner.get(p.owner) ?? byOwner.set(p.owner, []).get(p.owner)!).push(p.id);
@@ -286,6 +292,9 @@ export class MapView {
     this.prof[k] = (this.prof[k] ?? 0) + t - this.lastMark;
     this.lastMark = t;
   }
+  // firma dell'ultimo fotogramma: se nulla è cambiato il disegno viene saltato
+  private lastSig = ''; private pending = true; private animated = false; private idleT = 0;
+  invalidate() { this.lastSig = ''; }
   draw(dt: number) {
     if (this.prof) this.lastMark = performance.now();
     const s = this.getState();
@@ -295,6 +304,17 @@ export class MapView {
     const sc = this.cam.scale;
     if (this.frameNo % 20 === 1) this.refreshPolitics(s);
     if (!this.ver || this.frameNo % 12 === 0) this.refreshVersion(s);
+    const sig = [this.cam.x.toFixed(2), this.cam.y.toFixed(2), sc.toFixed(5), this.w, this.h, s.giorno, s.armate.length, s.battaglie.length,
+      this.frac.toFixed(2), this.hoverProv, this.selProv, this.selArmy, this.peaceSel ? this.peaceSel.selected.size + ':' + this.peaceSel.eligible.size : '',
+      this.ver, this.mode, this.phys ? 1 : 0, this.polVer].join('|');
+    if (!this.pending && sig === this.lastSig) {
+      // animazioni lente (battaglie, percorsi): bastano ~20 fotogrammi al secondo
+      this.idleT += dt;
+      if (!this.animated || this.idleT < 0.05) return;
+    }
+    this.idleT = 0;
+    this.lastSig = sig;
+    this.animated = s.battaglie.length > 0;
     const t = this.physicalBlend();
     if (t > 0 || sc > 1.2) this.loadPhys();
     // livello dei tasselli (densità ≥ quella dello schermo)
@@ -325,6 +345,7 @@ export class MapView {
       made++;
       ready.push(m);
     }
+    this.pending = made < missing.length;
     // aree non ancora pronte: usa tasselli vecchi o di altri livelli
     for (const [tx, ty, key] of missing) {
       if (ready.some((r) => r[2] === key)) continue;
@@ -489,6 +510,7 @@ export class MapView {
     for (const a of s.armate) {
       if (!a.path.length) continue;
       if (a.owner !== s.giocatore && a.id !== this.selArmy) continue;
+      this.animated = true;
       const [x0, y0] = this.armyPos(a);
       ctx.beginPath(); ctx.moveTo(x0, y0);
       for (const n of a.path) { const [x, y] = nodePos(n); ctx.lineTo(x, y); }

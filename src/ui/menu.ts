@@ -1,0 +1,206 @@
+// Menu principale, scelta dello scenario e scelta del paese direttamente sulla mappa.
+import { GOVERNI } from '../core/content';
+import { ARCS, MAP, MP, PROV_INDEX } from '../core/map';
+import { nationPop, provincesOf } from '../core/politics';
+import type { GameState } from '../core/types';
+import { fmtMen, totalMen } from '../core/util';
+import type { MapView } from '../render/mapview';
+import { h } from './dom';
+
+export const SCENARI = [
+  {
+    id: 'punica', nome: 'La Prima guerra punica', anno: '264 a.C.',
+    descr: 'Roma ha appena unificato l’Italia e guarda alla Sicilia, dove Cartagine domina il mare. In Grecia Atene e Sparta si ribellano alla Macedonia; in India regna Ashoka; in Cina i Regni Combattenti si contendono il potere e Qin è il più forte. Il mondo intero è tuo da plasmare.',
+    centro: [4600, 1350] as [number, number],
+  },
+];
+
+const DESCR: Record<string, string> = {
+  roma: 'Una repubblica di contadini-soldati che ha appena unificato la penisola. Le legioni sono le migliori fanterie del mondo, ma la flotta è quasi inesistente.',
+  cartagine: 'La regina dei mari: flotte, commerci, miniere d’argento e mercenari di ogni popolo. Governata dalle grandi famiglie mercantili.',
+  macedonia: 'Il regno di Antigono Gonata domina la Grecia con le guarnigioni e la falange, ma Atene e Sparta stanno per insorgere.',
+  egitto: 'Il regno più ricco del mondo: il grano del Nilo, la biblioteca di Alessandria e una grande flotta nell’Egeo.',
+  seleucidi: 'Un impero immenso dall’Egeo all’Asia centrale, ricco ma difficile da tenere unito: satrapi ambiziosi e confini lunghissimi.',
+  maurya: 'Ashoka regna su quasi tutta l’India: eserciti sterminati, centinaia di elefanti e una burocrazia efficiente. Il Kalinga resiste ancora.',
+  qin: 'Il più temibile dei Regni Combattenti: leggi severe, contadini-soldati e generali spietati. Il sogno è unificare la Cina.',
+  chu: 'Il regno più vasto della Cina, ricco di fiumi e risaie, ma ferito dalle sconfitte contro Qin.',
+  zhao: 'Regno di frontiera con la migliore cavalleria cinese, a guardia contro i nomadi del nord e contro Qin.',
+  qi: 'Il regno costiero più ricco della Cina: sale, ferro, commerci e l’accademia di Jixia.',
+  siracusa: 'La grande città greca di Sicilia, protetta da mura formidabili. Ierone II deve scegliere tra Roma e Cartagine.',
+  kush: 'Il regno nubiano di Meroe: arcieri leggendari, oro e ferro, a sud dell’Egitto.',
+  saba: 'Il regno dell’incenso: carovane e templi nell’Arabia felice.',
+  xiongnu: 'La confederazione nomade delle steppe mongole: arcieri a cavallo che terrorizzano la Cina.',
+  atene: 'La città della filosofia, oggi decaduta, cerca di liberarsi dal dominio macedone.',
+  sparta: 'Pochi guerrieri leggendari e un passato glorioso: Sparta vuole tornare a contare.',
+  mirador: 'La più grande città maya del suo tempo, con piramidi colossali nella foresta.',
+  gojoseon: 'Il più antico regno coreano, tra la penisola e la Manciuria.',
+};
+
+export class Menu {
+  root: HTMLElement | null = null;
+  card: HTMLElement | null = null;
+  selecting = false;
+  sat: HTMLImageElement | null = null;
+  constructor(private ui: HTMLElement, private view: MapView, private getState: () => GameState, private hasSave: () => boolean,
+    private onPlay: (nid: string) => void, private onContinue: () => void) {}
+
+  private clear() { this.root?.remove(); this.root = null; this.card?.remove(); this.card = null; this.view.selProv = null; }
+
+  showMain() {
+    this.clear();
+    this.selecting = false;
+    this.view.centerOn(4300, 1500, Math.max(this.view.minScale(), Math.max(this.view.w / MAP.width, this.view.h / MAP.height) * 1.0));
+    this.root = h('div', { class: 'menu' },
+      h('div', { class: 'menu-box' },
+        h('h1', null, 'ECUMENE'),
+        h('div', { class: 'tag-line' }, 'Strategia politica e militare in tempo reale'),
+        h('div', { class: 'menu-btns' },
+          h('button', { class: 'mbtn primary', onclick: () => this.showScenarios() }, 'Gioca'),
+          this.hasSave() ? h('button', { class: 'mbtn', onclick: () => this.onContinue() }, 'Continua la partita') : null,
+          h('button', { class: 'mbtn', onclick: () => this.showHelp() }, 'Come si gioca'))));
+    this.ui.append(this.root);
+  }
+
+  private showHelp() {
+    const box = h('div', { class: 'modal-wrap', onclick: (e: Event) => { if (e.target === box) box.remove(); } },
+      h('div', { class: 'modal glass' }, h('h2', null, 'Come si gioca'),
+        h('p', null, 'Guidi uno Stato e la sua classe dirigente nel mondo del 264 a.C. Il tempo scorre in tempo reale: mettilo in pausa con Spazio o con il pulsante in alto, e scegli la velocità da 1 a 3.'),
+        h('p', null, 'Trascina per spostare la mappa e usa la rotella (o due dita) per lo zoom. Clicca una provincia o un esercito per vederne i dettagli. Per muovere un esercito selezionalo e fai clic destro sulla destinazione, oppure usa il pulsante “Muovi”.'),
+        h('p', null, 'Il pulsante con i livelli, in alto a destra, cambia il tipo di mappa: politica, fisica, diplomatica, malcontento e risorse. Avvicinandoti molto compare comunque la cartina fisica.'),
+        h('p', null, 'Non c’è vittoria né sconfitta: costruisci, commercia, ricerca, stringi alleanze, fai guerre e lascia un segno nella storia.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => box.remove() }, 'Ho capito'))));
+    this.ui.append(box);
+  }
+
+  showScenarios() {
+    this.clear();
+    const list = h('div', { class: 'scen-list' }, SCENARI.map((sc) => {
+      const img = h('canvas', { class: 'scen-img', width: '640', height: '300' }) as HTMLCanvasElement;
+      this.withSat(() => this.paintSat(img, [3700, 1050, 5600, 1700], null));
+      return h('button', { class: 'scen glass', onclick: () => this.startSelection(sc.centro) },
+        img, h('div', { class: 'scen-body' }, h('div', { class: 'scen-year' }, sc.anno), h('h2', null, sc.nome), h('p', null, sc.descr), h('span', { class: 'btn primary' }, 'Scegli lo scenario')));
+    }), h('div', { class: 'note', style: 'text-align:center' }, 'Altri scenari arriveranno con le prossime ere.'));
+    this.root = h('div', { class: 'menu scen-wrap' },
+      h('div', { class: 'scen-head' }, h('button', { class: 'btn', onclick: () => this.showMain() }, '← Indietro'), h('h2', null, 'Scegli lo scenario')), list);
+    this.ui.append(this.root);
+  }
+
+  private startSelection(centro: [number, number]) {
+    this.clear();
+    this.selecting = true;
+    this.view.centerOn(centro[0], centro[1], Math.max(this.view.cam.scale, 0.55));
+    this.root = h('div', { class: 'select-hint glass' },
+      h('button', { class: 'btn small', onclick: () => this.showScenarios() }, '←'),
+      h('div', null, h('b', null, 'Scegli il tuo paese'), h('div', { class: 'note' }, 'Clicca una nazione sulla mappa. Puoi spostarti e zoomare liberamente.')));
+    this.ui.append(this.root);
+  }
+
+  // clic sulla mappa durante la scelta
+  pick(pid: string | null) {
+    if (!this.selecting || !pid) return;
+    const s = this.getState();
+    const nid = s.province[pid]?.owner;
+    const n = s.nazioni[nid];
+    this.card?.remove();
+    if (!n || n.libera) {
+      this.view.selProv = pid;
+      this.card = h('div', { class: 'ccard glass' }, h('div', { class: 'cbody' }, h('h2', null, s.province[pid]?.nome ?? '—'),
+        h('p', { class: 'note' }, 'Terre senza uno Stato organizzato: qui vivono tribù e villaggi indipendenti. Non si possono guidare, ma potrai colonizzarle.')));
+      this.ui.append(this.card);
+      return;
+    }
+    this.view.selProv = n.capitale;
+    const provs = provincesOf(s, nid);
+    const men = s.armate.filter((a) => a.owner === nid && a.kind === 'terra').reduce((t, a) => t + totalMen(a.units), 0);
+    const ships = s.armate.filter((a) => a.owner === nid && a.kind === 'mare').reduce((t, a) => t + Object.values(a.ships).reduce((x, y) => x + (y ?? 0), 0), 0);
+    const pop = nationPop(s, nid);
+    const diff = pop > 2000 ? ['f', 'Facile'] : pop > 700 ? ['m', 'Media'] : ['d', 'Difficile'];
+    const war = s.guerreFuture.find((w) => [...w.att, ...w.dif].includes(nid));
+    const enemy = war ? (war.att.includes(nid) ? war.dif : war.att).map((x) => s.nazioni[x]?.nome).join(', ') : '';
+    const img = h('canvas', { class: 'cimg', width: '720', height: '380' }) as HTMLCanvasElement;
+    const fmtP = (k: number) => (k >= 1000 ? `${(k / 1000).toFixed(2).replace('.', ',')} mln` : `${Math.round(k)} mila`);
+    this.card = h('div', { class: 'ccard glass' },
+      h('div', { class: 'cimg-wrap' }, img, h('div', { class: 'cimg-title' }, h('span', { class: 'cdot', style: `background:${n.colore}` }), n.nome)),
+      h('div', { class: 'cbody' },
+        h('p', { class: 'cdesc' }, DESCR[nid] ?? `${GOVERNI[n.governo]?.nome ?? ''} di cultura ${n.cultura}, guidata dalla ${n.dinastia}.`),
+        h('div', { class: 'cgrid' },
+          kv('Governo', GOVERNI[n.governo]?.nome ?? n.governo), kv(GOVERNI[n.governo]?.titolo ?? 'Capo', `${n.sovrano.nome}, ${Math.floor(n.sovrano.eta)} anni`),
+          kv('Capitale', s.province[n.capitale]?.citta ?? '—'), kv('Province', String(provs.length)),
+          kv('Popolazione', fmtP(pop)), kv('Esercito', `${fmtMen(men)} uomini${ships ? ` · ${Math.round(ships)} navi` : ''}`),
+          kv('Tesoro', `${Math.round(n.oro)} talenti`), kv('Difficoltà', diff[1])),
+        war ? h('div', { class: 'cwarn' }, `Tra qualche mese: ${war.nome} contro ${enemy}.`) : null,
+        h('div', { class: 'btns', style: 'margin-top:12px' },
+          h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
+          h('button', { class: 'btn', onclick: () => { this.card?.remove(); this.card = null; this.view.selProv = null; } }, 'Chiudi'))));
+    this.ui.append(this.card);
+    this.withSat(() => this.paintNation(img, nid));
+  }
+
+  private withSat(fn: () => void) {
+    if (this.sat?.complete && this.sat.naturalWidth) { fn(); return; }
+    if (!this.sat) { this.sat = new Image(); this.sat.src = import.meta.env.BASE_URL + 'map/satellite.jpg'; }
+    this.sat.addEventListener('load', () => fn(), { once: true });
+  }
+  // ritaglio dell'immagine satellitare: rect = [x0, y0, x1, y1] in coordinate della mappa
+  private paintSat(c: HTMLCanvasElement, rect: number[], mask: { paths: Path2D[]; outline: Path2D } | null) {
+    const g = c.getContext('2d')!;
+    const k = MAP.width / (this.sat!.naturalWidth || MAP.width);
+    let [x0, y0, x1, y1] = rect;
+    const ar = c.width / c.height;
+    if ((x1 - x0) / (y1 - y0) > ar) { const hh = (x1 - x0) / ar, cy = (y0 + y1) / 2; y0 = cy - hh / 2; y1 = cy + hh / 2; }
+    else { const ww = (y1 - y0) * ar, cx = (x0 + x1) / 2; x0 = cx - ww / 2; x1 = cx + ww / 2; }
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(this.sat!, x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k, 0, 0, c.width, c.height);
+    const sc = c.width / (x1 - x0);
+    if (mask) {
+      const o = document.createElement('canvas'); o.width = c.width; o.height = c.height;
+      const og = o.getContext('2d')!;
+      og.fillStyle = 'rgba(6,10,20,0.62)'; og.fillRect(0, 0, o.width, o.height);
+      og.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+      og.globalCompositeOperation = 'destination-out';
+      for (const p of mask.paths) og.fill(p, 'evenodd');
+      g.drawImage(o, 0, 0);
+      g.save();
+      g.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+      g.lineJoin = 'round';
+      g.shadowColor = 'rgba(251,191,36,0.9)'; g.shadowBlur = 10;
+      g.strokeStyle = 'rgba(253,230,138,0.95)'; g.lineWidth = 2 / sc;
+      g.stroke(mask.outline);
+      g.restore();
+    }
+    // vignettatura e luce
+    const v = g.createRadialGradient(c.width / 2, c.height / 2, c.height * 0.3, c.width / 2, c.height / 2, c.width * 0.7);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.45)');
+    g.fillStyle = v; g.fillRect(0, 0, c.width, c.height);
+    const lg = g.createLinearGradient(0, c.height * 0.55, 0, c.height);
+    lg.addColorStop(0, 'rgba(5,8,16,0)'); lg.addColorStop(1, 'rgba(5,8,16,0.75)');
+    g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
+  }
+  private paintNation(c: HTMLCanvasElement, nid: string) {
+    const s = this.getState();
+    const ids = Object.values(s.province).filter((p) => p.owner === nid).map((p) => p.id);
+    const set = new Set(ids.map((id) => PROV_INDEX[id]));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const id of ids) {
+      const b = MP[id].bbox;
+      if (b[2] - b[0] > MAP.width / 2) continue;
+      x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]);
+    }
+    const w = Math.max(60, x1 - x0), hh = Math.max(40, y1 - y0);
+    const pad = Math.max(w, hh) * 0.35;
+    const outline = new Path2D();
+    for (let i = 0; i < ARCS.length; i++) {
+      const [a, b] = MAP.arcPairs[i];
+      if (set.has(a) === (b >= 0 && set.has(b))) continue;
+      const arc = ARCS[i];
+      for (let k = 0; k < arc.length; k += 2) k ? outline.lineTo(arc[k], arc[k + 1]) : outline.moveTo(arc[k], arc[k + 1]);
+    }
+    this.paintSat(c, [x0 - pad, y0 - pad, x1 + pad, y1 + pad], { paths: ids.map((id) => this.view.provincePath(id)).filter(Boolean) as Path2D[], outline });
+  }
+
+  close() { this.clear(); this.selecting = false; }
+}
+
+function kv(k: string, v: string) {
+  return h('div', { class: 'ckv' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v));
+}
