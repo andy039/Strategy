@@ -73,6 +73,7 @@ export interface Army {
   ritirata: number; // giorni rimanenti di ritirata (non ingaggiabile)
   assalto?: boolean;
   ribelli?: string; // provincia d'origine della rivolta
+  piano?: { verso: string; fino: number; ritiro?: boolean }; // IA: obiettivo mantenuto per un po' (niente andirivieni)
 }
 
 export interface BattleSide {

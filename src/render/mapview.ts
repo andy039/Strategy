@@ -636,6 +636,8 @@ export class MapView {
     this.badges = []; this.battleSpots = [];
     if (this.mode === 'neutro') return;
     const stack = new Map<string, number>();
+    // allontanandosi i segnalini si rimpiccioliscono (fino a poco più di metà)
+    const K = Math.max(0.55, Math.min(1, 0.55 + ((sc - 0.15) / 0.85) * 0.45));
     const vis = this.fog && this.started ? visibleNodes(s) : null;
     const me = s.nazioni[s.giocatore];
     const friends = new Set([s.giocatore, ...(me?.alleati ?? []), ...(me?.signore ? [me.signore] : [])]);
@@ -651,12 +653,14 @@ export class MapView {
       const key = Math.round(wx) + ':' + Math.round(wy);
       const k = stack.get(key) ?? 0;
       stack.set(key, k + 1);
-      y -= 16 + k * 22;
+      y -= (16 + k * 22) * K;
       const n = s.nazioni[a.owner];
       const txt = a.kind === 'mare' ? `${Math.round(men)}` : fmtMen(men);
       ctx.font = '700 11.5px Inter, system-ui, sans-serif';
       const w = ctx.measureText(txt).width + 28, h = 19;
       const bx = x - w / 2, by = y - h / 2;
+      ctx.save();
+      if (K < 1) { ctx.translate(x, y); ctx.scale(K, K); ctx.translate(-x, -y); }
       const sel = a.id === this.selArmy;
       // ombra semplice (le ombre sfocate del canvas costano molto sui telefoni)
       roundRect(ctx, bx, by + 2, w, h, 5); ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
@@ -678,17 +682,21 @@ export class MapView {
         ctx.strokeStyle = sel ? '#ffffff' : 'rgba(255,255,255,0.55)'; ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
       }
       if (a.ritirata > 0) { ctx.fillStyle = 'rgba(248,113,113,0.9)'; ctx.font = '700 9px Inter'; ctx.fillText('in rotta', bx + w + 3, by + h / 2); }
-      this.badges.push({ id: a.id, x: bx, y: by, w, h });
+      ctx.restore();
+      this.badges.push({ id: a.id, x: x + (bx - x) * K, y: y + (by - y) * K, w: w * K, h: h * K });
     }
     for (const b of s.battaglie) {
       if (vis && !vis.has(b.loc)) continue;
       const [x, y] = this.toScreen(...nodePos(b.loc));
       const pulse = 1 + 0.15 * Math.sin(this.time * 6);
+      ctx.save();
+      if (K < 1) { ctx.translate(x, y + 6); ctx.scale(K, K); ctx.translate(-x, -y - 6); }
       ctx.beginPath(); ctx.arc(x, y + 6, 15 * pulse, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(220,38,38,0.85)'; ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y + 12); ctx.moveTo(x + 6, y); ctx.lineTo(x - 6, y + 12);
       ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.restore();
       this.battleSpots.push({ id: b.id, x, y: y + 6 });
     }
   }

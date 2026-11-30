@@ -112,7 +112,14 @@ function aiWarArmy(s: GameState, a: Army, enemies: string[]) {
   const hostile = (x: Army) => atWar(s, x.owner, a.owner);
   // minaccia: nemico molto più forte vicino → ripiega
   const here = a.loc;
-  const threat = [here, ...landNeighbors(here).map((n) => n.to)].reduce((m, node) => Math.max(m, strengthAt(s, node, hostile)), 0);
+  // forza nemica in un luogo e nei dintorni
+  const near = (node: string) => [node, ...landNeighbors(node).map((n) => n.to)].reduce((m, x) => Math.max(m, strengthAt(s, x, hostile)), 0);
+  const threat = near(here);
+  // un piano preso si mantiene: niente andirivieni attorno agli eserciti più forti
+  if (a.piano && s.giorno < a.piano.fino) {
+    if (a.piano.ritiro && !a.path.length && threat > my * 0.8) return; // al riparo: si resta lì
+    if (a.path.length && threat <= my * 1.6) return;
+  } else a.piano = undefined;
   if (threat > my * 1.6 && !isSea(here)) {
     let best: string | null = null, bv = -Infinity;
     for (const [node, d] of dist) {
@@ -124,7 +131,10 @@ function aiWarArmy(s: GameState, a: Army, enemies: string[]) {
       const v = friends * 1.2 + fortLevel(s, p) * my * 0.3 - danger * 2 - d * my * 0.01;
       if (v > bv) { bv = v; best = node; }
     }
-    if (best && best !== here) { const p = pathTo(best); if (p) { go(s, a, p); return; } }
+    if (best && best !== here) { const p = pathTo(best); if (p) { go(s, a, p); a.piano = { verso: best, fino: s.giorno + 45, ritiro: true }; return; } }
+    // nessun rifugio migliore: si resta fermi e si difende
+    a.path = []; a.piano = { verso: here, fino: s.giorno + 30, ritiro: true };
+    return;
   }
   // se stiamo assediando con successo, resta (ed eventualmente assalta)
   const ph = s.province[here];
@@ -139,6 +149,8 @@ function aiWarArmy(s: GameState, a: Army, enemies: string[]) {
     const p = s.province[node];
     const danger = strengthAt(s, node, hostile);
     let v = 0;
+    // mai verso un nemico più forte (nemmeno nelle province accanto): si eviterebbe solo di girargli attorno
+    if (danger === 0 && (enemies.includes(p.controller) || atWar(s, a.owner, p.controller)) && near(node) > my * 1.1) continue;
     if (danger > 0) {
       if (my > danger * 1.25) v = (danger / 1000) * 3 / (d + 3);
     } else if (enemies.includes(p.controller) || (atWar(s, a.owner, p.controller) && p.controller !== REBELS)) {
@@ -152,7 +164,7 @@ function aiWarArmy(s: GameState, a: Army, enemies: string[]) {
     }
     if (v > bv) { bv = v; best = node; }
   }
-  if (best) { const p = pathTo(best); if (p && p.length) go(s, a, p); }
+  if (best) { const p = pathTo(best); if (p && p.length) { go(s, a, p); a.piano = { verso: best, fino: s.giorno + 30 }; } }
   else if (!a.path.length) {
     // nessun bersaglio: avvicinati al fronte
     const front = provincesOf(s, a.owner).find((p) => landNeighbors(p.id).some((nb) => enemies.includes(s.province[nb.to]?.controller)));
