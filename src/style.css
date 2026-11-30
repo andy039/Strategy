@@ -383,3 +383,33 @@ select { font: inherit; color: var(--text); background: rgba(30,41,59,.9); borde
   .glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(13, 20, 35, 0.96); }
 }
 .panel, .ccard { will-change: transform; }
+
+/* ——— multigiocatore ——— */
+.inp { font: inherit; color: var(--text); background: rgba(30,41,59,.9); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px 12px; width: 100%; outline: none; }
+.inp:focus { border-color: var(--accent); }
+.inp.small { font-size: 12px; padding: 6px 8px; margin-top: 6px; }
+.inp.code { text-transform: uppercase; letter-spacing: .3em; font-weight: 700; text-align: center; }
+.menu-box.online { width: min(440px, calc(100vw - 24px)); padding: 22px; gap: 10px; align-items: stretch; text-align: left; }
+.menu-box.online h2 { margin: 0; font: 800 26px var(--head); text-align: center; }
+.menu-box.online .mbtn { width: 100%; }
+.sep-t { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; text-align: center; margin-top: 6px; }
+.row-in { display: flex; gap: 8px; align-items: center; }
+.row-in .inp { flex: 1; }
+.row-in .mbtn { width: auto !important; flex: none; }
+details.srv { font-size: 12px; color: var(--muted); }
+details.srv summary { cursor: pointer; }
+.room { position: absolute; left: 14px; top: 14px; width: min(340px, calc(100vw - 28px)); padding: 14px 16px; z-index: 4; }
+.room-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.room-code { font: 800 28px var(--head); letter-spacing: .18em; color: var(--gold); }
+.room-players { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.rp { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.rp .note { margin-left: auto; }
+.rp.off, .chat-players .off { opacity: .5; }
+.iconbtn.online { position: relative; color: var(--good); }
+.iconbtn.online .dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+.chat { position: absolute; right: 10px; top: 72px; width: min(340px, calc(100vw - 20px)); max-height: min(60vh, 520px); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; z-index: 7; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; }
+.chat-players { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.chat-players .cdot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: middle; }
+.chat-list { flex: 1; overflow-y: auto; font-size: 13px; display: flex; flex-direction: column; gap: 4px; min-height: 80px; border-top: 1px solid var(--line); padding-top: 6px; }
+@media (max-width: 760px) and (min-height: 521px) { .room { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; } .chat { top: 120px; } }

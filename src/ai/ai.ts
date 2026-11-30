@@ -7,7 +7,7 @@ import {
   aiAcceptsPeace, canDeclareWar, declareWar, demandVassal, hasClaim, leaveWar, makePeace, nationPower, neighborsOf, proposeAlliance,
   provincesOf, REBELS, sidePower, termsCost, warScore, type PeaceTerms,
 } from '../core/politics';
-import { atWar, composeArmy, enemiesOf, fortLevel, FREE, warsOf } from '../core/state';
+import { atWar, composeArmy, enemiesOf, fortLevel, FREE, isHuman, warsOf } from '../core/state';
 import { appoint, councilCandidates } from '../core/politics';
 import { canColonize, colonize } from '../core/economy';
 import type { Army, GameEvent, GameState, Nation, War } from '../core/types';
@@ -371,10 +371,10 @@ export function aiDiplomacy(s: GameState, nid: string, ask: (e: Omit<GameEvent, 
       const tp = sidePower(s, target);
       if (tp > myP * 0.6) continue;
       let v = (myP / Math.max(1, tp)) * (hasClaim(s, nid, c) ? 2 : 1) * (1 - (n.opinione[c] ?? 0) / 150);
-      if (c === s.giocatore) v *= 1.1;
+      if (isHuman(s, c)) v *= 1.1;
       if (v > bv) { bv = v; best = c; }
     }
-    if (best && (best === s.giocatore || s.nazioni[best].signore === s.giocatore) && s.giorno < 360 * 3) best = null;
+    if (best && (isHuman(s, best) || isHuman(s, s.nazioni[best].signore ?? '')) && s.giorno < 360 * 3) best = null;
     if (best && rand(s) < agg * 0.08 * Math.min(3, bv / 2)) declareWar(s, nid, best);
   }
   // alleanze contro una minaccia
@@ -382,12 +382,12 @@ export function aiDiplomacy(s: GameState, nid: string, ask: (e: Omit<GameEvent, 
     const nbs = neighborsOf(s, nid);
     const myP = nationPower(s, nid);
     const threat = nbs.filter((x) => nationPower(s, x) > myP * 1.3).sort((a, b) => nationPower(s, b) - nationPower(s, a))[0];
-    const pool = nbs.filter((x) => x !== threat && !n.alleati.includes(x) && !atWar(s, nid, x) && x !== s.giocatore && (n.opinione[x] ?? 0) > 0);
+    const pool = nbs.filter((x) => x !== threat && !n.alleati.includes(x) && !atWar(s, nid, x) && !isHuman(s, x) && (n.opinione[x] ?? 0) > 0);
     if (pool.length) proposeAlliance(s, nid, pick(s, pool));
   }
   // vassallaggio di vicini piccolissimi
   if (rand(s) < 0.03) {
-    const small = neighborsOf(s, nid).filter((x) => x !== s.giocatore && !s.nazioni[x].signore && nationPower(s, x) < nationPower(s, nid) * 0.15);
+    const small = neighborsOf(s, nid).filter((x) => !isHuman(s, x) && !s.nazioni[x].signore && nationPower(s, x) < nationPower(s, nid) * 0.15);
     if (small.length) demandVassal(s, nid, pick(s, small));
   }
 }
@@ -405,7 +405,7 @@ function aiPeace(s: GameState, w: War, nid: string, ask: (e: Omit<GameEvent, 'id
   if (myScore >= 20) {
     const terms = bestDemand(s, w, winnerSide, myScore);
     if (!terms) return;
-    if (other === s.giocatore) {
+    if (isHuman(s, other)) {
       if (rand(s) < 0.25 && !s.eventi.some((e) => e.tipo === 'pace' && e.per === other)) {
         ask({ tipo: 'pace', per: other, titolo: `Proposta di pace da ${n.nome}`, testo: `${n.nome} offre la pace in cambio di: ${describeTerms(s, terms)}. Punteggio di guerra a nostro sfavore: ${Math.round(myScore)}%.`, scelte: [{ testo: 'Accettiamo', azione: 'pace_accetta', dati: { war: w.id, terms, winner: winnerSide } }, { testo: 'Rifiutiamo, la guerra continua', azione: 'pace_rifiuta' }] });
       }
@@ -415,7 +415,7 @@ function aiPeace(s: GameState, w: War, nid: string, ask: (e: Omit<GameEvent, 'id
   } else if (myScore <= -20 || (n.stanchezza > 40 && myScore < 10)) {
     // offri concessioni
     const terms = bestDemand(s, w, loserSide, -myScore) ?? { tipo: 'bianca' as const };
-    if (other === s.giocatore) {
+    if (isHuman(s, other)) {
       if (rand(s) < 0.2 && !s.eventi.some((e) => e.tipo === 'pace' && e.per === other)) {
         ask({ tipo: 'pace', per: other, titolo: `${n.nome} chiede la pace`, testo: `${n.nome} è disposta a concedere: ${describeTerms(s, terms)}.`, scelte: [{ testo: 'Accettiamo', azione: 'pace_accetta', dati: { war: w.id, terms, winner: loserSide } }, { testo: 'Rifiutiamo', azione: 'pace_rifiuta' }] });
       }
@@ -423,7 +423,7 @@ function aiPeace(s: GameState, w: War, nid: string, ask: (e: Omit<GameEvent, 'id
     }
     if (rand(s) < 0.3) makePeace(s, w, terms, loserSide);
   } else if (dur > 360 * 5 && Math.abs(myScore) < 15 && rand(s) < 0.1) {
-    if (other === s.giocatore) {
+    if (isHuman(s, other)) {
       if (!s.eventi.some((e) => e.tipo === 'pace' && e.per === other)) ask({ tipo: 'pace', per: other, titolo: `${n.nome} propone una pace bianca`, testo: 'Dopo anni di guerra senza vincitori, il nemico propone di tornare ai confini di prima.', scelte: [{ testo: 'Accettiamo', azione: 'pace_accetta', dati: { war: w.id, terms: { tipo: 'bianca' }, winner: 'att' } }, { testo: 'Rifiutiamo', azione: 'pace_rifiuta' }] });
     } else makePeace(s, w, { tipo: 'bianca' }, 'att');
   }

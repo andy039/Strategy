@@ -108,6 +108,23 @@ tests/                 test della simulazione
 
 Lo stato di gioco è un unico oggetto serializzabile. Il salvataggio usa il browser (automatico ogni anno di gioco, oppure manuale).
 
+## Multigiocatore (server su Render)
+
+Il server è nella cartella `server/` (Node.js + WebSocket): crea le stanze con un codice, scandisce i giorni di gioco
+e inoltra a tutti, nello stesso ordine, i comandi dei giocatori. Ogni dispositivo esegue la stessa simulazione;
+se un dispositivo si disallinea, o rientra a partita iniziata, riceve dall'host una copia completa dello stato.
+
+Per metterlo online su Render:
+
+1. Su [render.com](https://render.com) scegli **New → Blueprint** e collega il repository: Render legge `render.yaml`
+   e crea il servizio web `ecumene-server` (piano gratuito).
+2. Quando il servizio è attivo, il suo indirizzo è `https://ecumene-server.onrender.com` (o simile).
+   Nel gioco, in **Multigiocatore → Server**, l'indirizzo predefinito è `wss://ecumene-server.onrender.com`:
+   se Render ha assegnato un nome diverso, scrivi lì `wss://<nome>.onrender.com`.
+3. Sul piano gratuito il server si addormenta dopo 15 minuti senza giocatori: il primo collegamento può richiedere circa un minuto.
+
+Per provarlo in locale: `cd server && npm install && node index.js`, poi usa `ws://localhost:8787` come server.
+
 ## Piano per le versioni successive
 
 1. **Ere successive giocabili**: Medioevo, Età moderna, industriale, atomica.

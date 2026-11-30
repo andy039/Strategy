@@ -5,7 +5,7 @@ import { landNeighbors, coastSeas, seaCoasts } from './map';
 import { log } from './log';
 import { armyStrength, canEnter, sameSide } from './military';
 import { bumpMods, mv } from './mods';
-import { addAlliance, atWar, breakAlliance, composeArmy, emptyBeni, enemiesOf, makeGenerale, makePersona, newArmy, warsOf } from './state';
+import { isHuman, addAlliance, atWar, breakAlliance, composeArmy, emptyBeni, enemiesOf, makeGenerale, makePersona, newArmy, warsOf } from './state';
 import type { GameEvent, GameState, Nation, Persona, Province, War } from './types';
 import { clamp, pick, rand, romanNumeral } from './util';
 import { budget } from './economy';
@@ -165,13 +165,13 @@ export function monthlyDynasty(s: GameState, ask: Ask) {
       }
     }
     // consiglieri anziani
-    for (const [r, c] of Object.entries(n.consiglio)) if (c && rand(s) < deathChance(c.eta)) { n.consiglio[r] = null; if (n.id === s.giocatore) log(s, `Muore ${c.nome}, ${RUOLI[r].nome.toLowerCase()}: il posto nel consiglio è vacante.`, 'dinastia', undefined, [n.id]); }
+    for (const [r, c] of Object.entries(n.consiglio)) if (c && rand(s) < deathChance(c.eta)) { n.consiglio[r] = null; if (isHuman(s, n.id)) log(s, `Muore ${c.nome}, ${RUOLI[r].nome.toLowerCase()}: il posto nel consiglio è vacante.`, 'dinastia', undefined, [n.id]); }
     if (isHereditary(n) && n.sovrano.eta > 17 && n.sovrano.eta < 58 && n.famiglia.length < 5 && rand(s) < 0.03) {
       const c = makePersona(s, n.cultura, 0);
       if (rand(s) < 0.35) c.nome = n.sovrano.nome.replace(/ [IVX]+$/, '').split(' ')[0];
       n.famiglia.push(c);
       if (!n.erede) n.erede = c;
-      if (n.id === s.giocatore) log(s, `Nasce ${c.nome}, figlio di ${n.sovrano.nome}.`, 'dinastia', undefined, [n.id]);
+      if (isHuman(s, n.id)) log(s, `Nasce ${c.nome}, figlio di ${n.sovrano.nome}.`, 'dinastia', undefined, [n.id]);
     }
     if (rand(s) < deathChance(n.sovrano.eta) * (n.sovrano.tratti.includes('malato') ? 3 : 1)) succession(s, n, ask);
     else if (GOVERNI[n.governo]?.succ === 'elettiva' && n.elezione !== undefined && s.giorno >= n.elezione) election(s, n, ask, false);
@@ -232,7 +232,7 @@ function election(s: GameState, n: Nation, ask: Ask, urgent: boolean) {
   const cands = makeCandidates(s, n);
   const g = GOVERNI[n.governo];
   n.elezione = g?.mandato ? s.giorno + g.mandato : undefined;
-  if (n.id === s.giocatore) {
+  if (isHuman(s, n.id)) {
     ask({
       tipo: 'elezione', per: n.id, titolo: urgent ? 'Elezione straordinaria' : 'Elezioni',
       testo: `Bisogna scegliere chi guiderà ${n.nome} come ${(g?.titolo ?? 'capo').toLowerCase()}. Quale candidato sosteniamo?`,
@@ -299,9 +299,13 @@ export function changeLaw(s: GameState, nid: string, cat: string, opt: string) {
 }
 export function councilCandidates(s: GameState, n: Nation) {
   if (!n.candidati || s.giorno - n.candidati.giorno > 360) {
+    // generatore separato e legato a nazione e anno: guardare i candidati non cambia il resto della partita
+    let h = Math.floor(s.giorno / 360) * 7919;
+    for (const ch of n.id) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    const tmp = { seed: Math.abs(h) % 2147483646 + 1, nextId: 0 } as GameState;
     const per: Record<string, Persona[]> = {};
-    for (const r of Object.keys(RUOLI)) per[r] = [0, 1, 2].map(() => makePersona(s, n.cultura, 28 + Math.floor(rand(s) * 35)));
-    n.candidati = { giorno: s.giorno, per };
+    for (const r of Object.keys(RUOLI)) per[r] = [0, 1, 2].map(() => makePersona(tmp, n.cultura, 28 + Math.floor(rand(tmp) * 35)));
+    n.candidati = { giorno: Math.floor(s.giorno / 360) * 360, per };
   }
   return n.candidati.per;
 }
@@ -376,11 +380,13 @@ export function checkPretenders(s: GameState) {
 // guerre storiche che scoppiano dopo l'inizio della partita
 export function scheduledWars(s: GameState, ask: Ask) {
   for (const w of [...s.guerreFuture]) {
-    const involved = [...w.att, ...w.dif].includes(s.giocatore);
-    if (!w.avvisato && involved && s.giorno >= w.giorno - 60) {
+    const humans = [...w.att, ...w.dif].filter((x) => isHuman(s, x));
+    if (!w.avvisato && humans.length && s.giorno >= w.giorno - 60) {
       w.avvisato = true;
-      const enemy = w.att.includes(s.giocatore) ? w.dif : w.att;
-      ask({ tipo: 'info', per: s.giocatore, titolo: 'Venti di guerra', testo: `La tensione con ${enemy.map((x) => s.nazioni[x]?.nome).join(' e ')} cresce: tra circa due mesi scoppierà la ${w.nome}. Prepara le difese e i rifornimenti.`, scelte: [{ testo: 'Ci prepareremo', azione: 'ok' }] });
+      for (const h of humans) {
+      const enemy = w.att.includes(h) ? w.dif : w.att;
+      ask({ tipo: 'info', per: h, titolo: 'Venti di guerra', testo: `La tensione con ${enemy.map((x) => s.nazioni[x]?.nome).join(' e ')} cresce: tra circa due mesi scoppierà la ${w.nome}. Prepara le difese e i rifornimenti.`, scelte: [{ testo: 'Ci prepareremo', azione: 'ok' }] });
+      }
     }
     if (s.giorno >= w.giorno) {
       s.guerreFuture = s.guerreFuture.filter((x) => x !== w);
@@ -454,14 +460,14 @@ export function declareWar(s: GameState, a: string, b: string, quiet = false) {
   for (const al of [...target.alleati]) {
     const N = s.nazioni[al];
     if (!N?.viva || w.att.includes(al) || w.dif.includes(al)) continue;
-    if (al === s.giocatore || (N.opinione[target.id] ?? 0) > -10 && rand(s) < 0.85) { w.dif.push(al); log(s, `${N.nome} onora l’alleanza e scende in guerra al fianco di ${target.nome}.`, 'diplomazia', undefined, [al, target.id]); }
+    if (isHuman(s, al) || (N.opinione[target.id] ?? 0) > -10 && rand(s) < 0.85) { w.dif.push(al); log(s, `${N.nome} onora l’alleanza e scende in guerra al fianco di ${target.nome}.`, 'diplomazia', undefined, [al, target.id]); }
     else { breakAlliance(s, al, target.id); log(s, `${N.nome} abbandona l’alleato ${target.nome}.`, 'diplomazia', undefined, [al, target.id]); }
   }
   // alleati dell'attaccante
   for (const al of [...A.alleati]) {
     const N = s.nazioni[al];
     if (!N?.viva || w.att.includes(al) || w.dif.includes(al)) continue;
-    if (al === s.giocatore || ((N.opinione[a] ?? 0) > 25 && (N.opinione[target.id] ?? 0) < 10 && rand(s) < 0.7)) {
+    if (isHuman(s, al) || ((N.opinione[a] ?? 0) > 25 && (N.opinione[target.id] ?? 0) < 10 && rand(s) < 0.7)) {
       w.att.push(al);
       log(s, `${N.nome} si unisce a ${A.nome} contro ${target.nome}.`, 'diplomazia', undefined, [al, a]);
     }
@@ -667,7 +673,7 @@ export function annexVassal(s: GameState, a: string, v: string): string | null {
 // vassalli scontenti chiedono l'indipendenza
 export function monthlyVassals(s: GameState) {
   for (const v of Object.values(s.nazioni)) {
-    if (!v.viva || !v.signore || v.id === s.giocatore || v.libera) continue;
+    if (!v.viva || !v.signore || isHuman(s, v.id) || v.libera) continue;
     const lord = s.nazioni[v.signore];
     if (!lord?.viva) { v.signore = null; continue; }
     if (atWar(s, v.id, lord.id)) continue;

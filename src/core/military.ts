@@ -4,7 +4,7 @@ import { coastSeas, distanceKm, inAmerica, isSea, landNeighbors, MP, MS, SEA_NAM
 import { log } from './log';
 import { invalidateIndex } from './index';
 import { mu, mv, unlockedTactics } from './mods';
-import { atWar, fortLevel } from './state';
+import { atWar, fortLevel, isHuman } from './state';
 import type { Army, Battle, BattleSide, GameState, Nation, Province, Units } from './types';
 import { addUnits, armySpeed, clamp, fmtMen, pick, rand, totalMen, totalShips } from './util';
 
@@ -739,7 +739,7 @@ export function monthlyMilitary(s: GameState) {
     frac *= Math.max(0.2, 1 + mv(n, 'attrito'));
     if (frac > 0) {
       for (const a of arms) for (const t of Object.keys(a.units) as UnitType[]) a.units[t]! *= 1 - frac;
-      if (frac > 0.03 && owner === s.giocatore) log(s, `Le truppe a ${isSea(loc) ? SEA_NAME[loc] : s.province[loc].nome} soffrono la fame e le malattie (−${Math.round(frac * 100)}%).`, 'guerra', loc, [owner]);
+      if (frac > 0.03 && isHuman(s, owner)) log(s, `Le truppe a ${isSea(loc) ? SEA_NAME[loc] : s.province[loc].nome} soffrono la fame e le malattie (−${Math.round(frac * 100)}%).`, 'guerra', loc, [owner]);
     }
     // rinforzi in territorio proprio
     if (!isSea(loc) && s.province[loc].controller === owner && n && !arms.some((a) => a.battaglia)) {

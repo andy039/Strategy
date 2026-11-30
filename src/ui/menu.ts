@@ -7,6 +7,7 @@ import type { GameState } from '../core/types';
 import { fmtMen, totalMen } from '../core/util';
 import type { MapView } from '../render/mapview';
 import { grab, h, sheetDrag } from './dom';
+import { savedName, savedServer, type Net } from '../net/net';
 
 export const SCENARI = [
   {
@@ -67,6 +68,10 @@ export class Menu {
   constructor(private ui: HTMLElement, private view: MapView, private getState: () => GameState, private hasSave: () => boolean,
     private onPlay: (nid: string) => void, private onContinue: () => void, private onScenario: (id: string) => void) {}
   private previews = new Map<string, GameState>();
+  // partita online: stanza in corso e connessione
+  lobby: Net | null = null;
+  onOnline: ((o: { name: string; server: string; create?: { scenario: string }; room?: string }) => Promise<string | null>) | null = null;
+  onLeave: (() => void) | null = null;
 
   private clear() { this.root?.remove(); this.root = null; this.card?.remove(); this.card = null; this.view.selProv = null; }
 
@@ -82,6 +87,7 @@ export class Menu {
         h('div', { class: 'tag-line' }, 'Strategia politica e militare in tempo reale'),
         h('div', { class: 'menu-btns' },
           h('button', { class: 'mbtn primary', onclick: () => this.showScenarios() }, 'Gioca'),
+          h('button', { class: 'mbtn', onclick: () => this.showOnline() }, 'Multigiocatore'),
           this.hasSave() ? h('button', { class: 'mbtn', onclick: () => this.onContinue() }, 'Continua la partita') : null,
           h('button', { class: 'mbtn', onclick: () => this.showHelp() }, 'Come si gioca'))));
     this.ui.append(this.root);
@@ -154,7 +160,7 @@ export class Menu {
       grab(),
       h('div', { class: 'cimg-wrap' }, img, h('div', { class: 'cimg-title' }, h('span', { class: 'cdot', style: `background:${n.colore}` }), n.nome)),
       h('div', { class: 'cpick btns' },
-        h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
+        this.lobby ? this.lobbyPickButton(nid) : h('button', { class: 'btn primary big', onclick: () => this.onPlay(nid) }, 'Scegli paese'),
         h('button', { class: 'btn', onclick: () => sheet.setCollapsed(!card.classList.contains('collapsed')) }, 'Dettagli')),
       h('div', { class: 'cbody cmore' },
         h('p', { class: 'cdesc' }, DESCR[nid] ?? `${GOVERNI[n.governo]?.nome ?? ''} di cultura ${n.cultura}, guidata dalla ${n.dinastia}.`),
@@ -273,7 +279,84 @@ export class Menu {
     this.paintSat(c, [x0 - pad, y0 - pad, x1 + pad, y1 + pad], { paths: ids.map((id) => this.view.provincePath(id)).filter(Boolean) as Path2D[], outline });
   }
 
-  close() { this.clear(); this.selecting = false; }
+  close() { this.clear(); this.selecting = false; this.roomEl?.remove(); this.roomEl = null; }
+
+  // ——— multigiocatore ———
+  private showOnline(msg = '') {
+    this.clear();
+    this.view.mode = 'neutro';
+    const name = h('input', { class: 'inp', placeholder: 'Il tuo nome', value: savedName(), maxlength: '24' }) as HTMLInputElement;
+    const server = h('input', { class: 'inp small', value: savedServer() }) as HTMLInputElement;
+    const codeIn = h('input', { class: 'inp code', placeholder: 'CODICE', maxlength: '5' }) as HTMLInputElement;
+    let scen = 'punica';
+    const status = h('div', { class: 'note', style: 'min-height:18px;text-align:center' }, msg);
+    const scenBtns = h('div', { class: 'btns', style: 'justify-content:center' });
+    const drawScen = () => scenBtns.replaceChildren(...SCENARI.map((sc) => h('button', { class: 'btn' + (scen === sc.id ? ' primary' : ''), onclick: () => { scen = sc.id; drawScen(); } }, `${sc.nome} (${sc.anno})`)));
+    drawScen();
+    const go = async (o: { create?: { scenario: string }; room?: string }) => {
+      const nm = name.value.trim();
+      if (!nm) { status.textContent = 'Scrivi il tuo nome.'; name.focus(); return; }
+      status.textContent = 'Collegamento al server… (la prima volta può servire un minuto)';
+      const err = await this.onOnline?.({ name: nm, server: server.value.trim(), ...o });
+      if (err) status.textContent = err;
+    };
+    this.root = h('div', { class: 'menu' },
+      h('div', { class: 'menu-box online glass' },
+        h('h2', null, 'Multigiocatore'),
+        h('p', { class: 'note' }, 'Gioca nello stesso mondo con amici: ognuno guida un paese, gli altri sono guidati dal computer. Il tempo scorre per tutti insieme.'),
+        name,
+        h('div', { class: 'sep-t' }, 'Crea una nuova partita'),
+        scenBtns,
+        h('button', { class: 'mbtn primary', onclick: () => go({ create: { scenario: scen } }) }, 'Crea la partita'),
+        h('div', { class: 'sep-t' }, 'oppure entra con un codice'),
+        h('div', { class: 'row-in' }, codeIn, h('button', { class: 'mbtn', onclick: () => go({ room: codeIn.value.trim().toUpperCase() }) }, 'Unisciti')),
+        status,
+        h('details', { class: 'srv' }, h('summary', null, 'Server'), server),
+        h('button', { class: 'btn', onclick: () => this.showMain() }, '← Indietro')));
+    this.ui.append(this.root);
+  }
+  private roomEl: HTMLElement | null = null;
+  // stanza: codice, giocatori e scelta del paese sulla mappa
+  showRoom(n: Net) {
+    this.lobby = n;
+    if (!this.selecting) {
+      this.clear();
+      this.selecting = true;
+      this.view.mode = 'politico';
+      const sc = SCENARI.find((x) => x.id === n.scenario) ?? SCENARI[0];
+      this.view.centerOn(sc.centro[0], sc.centro[1], Math.max(this.view.cam.scale, 0.45));
+    }
+    this.refreshRoom();
+  }
+  refreshRoom() {
+    const n = this.lobby;
+    if (!n) return;
+    const s = this.getState();
+    const sc = SCENARI.find((x) => x.id === n.scenario) ?? SCENARI[0];
+    const ready = n.players.filter((p) => p.nation && p.online).length;
+    const el = h('div', { class: 'room glass' },
+      h('div', { class: 'room-head' }, h('div', null, h('div', { class: 'note' }, 'Codice della partita'), h('div', { class: 'room-code' }, n.code)),
+        h('button', { class: 'btn small', onclick: () => { this.lobby = null; this.onLeave?.(); } }, 'Esci')),
+      h('div', { class: 'note' }, `${sc.nome} · ${sc.anno}`),
+      n.isHost ? h('div', { class: 'btns', style: 'margin-top:6px' }, SCENARI.map((x) => h('button', { class: 'btn small' + (x.id === n.scenario ? ' primary' : ''), onclick: () => n.setScenario(x.id) }, x.anno))) : null,
+      h('div', { class: 'room-players' }, n.players.map((p) => h('div', { class: 'rp' + (p.online ? '' : ' off') },
+        h('span', { class: 'cdot', style: `background:${p.nation ? s.nazioni[p.nation]?.colore ?? '#888' : 'transparent'}` }),
+        h('b', null, p.name + (p.id === n.you ? ' (tu)' : '')), p.host ? h('span', { class: 'tag' }, 'host') : null,
+        h('span', { class: 'note' }, p.nation ? s.nazioni[p.nation]?.nome ?? p.nation : 'sta scegliendo…')))),
+      h('div', { class: 'note', style: 'margin-top:6px' }, 'Clicca un paese sulla mappa per sceglierlo. Condividi il codice con gli amici.'),
+      n.isHost ? h('button', { class: 'btn primary', disabled: !ready, style: 'margin-top:8px;width:100%;justify-content:center', onclick: () => n.start() }, `Avvia la partita (${ready} pront${ready === 1 ? 'o' : 'i'})`)
+        : h('div', { class: 'note', style: 'margin-top:8px' }, 'In attesa che l’host avvii la partita.'));
+    this.roomEl?.replaceWith(el);
+    if (!this.roomEl) this.ui.append(el);
+    this.roomEl = el;
+  }
+  private lobbyPickButton(nid: string) {
+    const n = this.lobby!;
+    const by = n.players.find((p) => p.nation === nid && p.id !== n.you);
+    if (by) return h('button', { class: 'btn big', disabled: true }, `Scelto da ${by.name}`);
+    if (n.myNation === nid) return h('button', { class: 'btn big', onclick: () => { n.pick(null); this.card?.remove(); this.card = null; } }, 'Cambia paese');
+    return h('button', { class: 'btn primary big', onclick: () => { n.pick(nid); this.card?.remove(); this.card = null; } }, 'Scegli paese');
+  }
 }
 
 function kv(k: string, v: string) {

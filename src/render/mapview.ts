@@ -569,7 +569,8 @@ export class MapView {
     const nA = Math.max(0, 1 - Math.max(0, css - 1.0) / 0.9);
     if (nA > 0.02) {
       for (const l of this.nationLabels) {
-        const size = Math.min(30, l.size * css);
+        // come i segnalini delle truppe: da lontano i nomi si rimpiccioliscono
+        const size = Math.min(30, l.size * css) * Math.max(0.55, Math.min(1, 0.55 + ((css - 0.15) / 0.85) * 0.45));
         if (size < 8) continue;
         const hw = (l.nome.length * size * 0.8) / css;
         if (!near(l.x, l.y, hw, hw)) continue;

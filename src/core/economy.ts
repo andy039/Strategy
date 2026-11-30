@@ -6,7 +6,7 @@ import { log } from './log';
 import { autoTrade } from './market';
 import { index, invalidateIndex } from './index';
 import { hasUnlock, mv } from './mods';
-import { FREE, manpowerMax, newArmy, newFleet } from './state';
+import { FREE, isHuman, manpowerMax, newArmy, newFleet } from './state';
 import type { GameState, Nation, Province, Ships, Units } from './types';
 import { clamp, totalMen } from './util';
 
@@ -111,13 +111,13 @@ function monthlyGoods(s: GameState, n: Nation) {
     const scambio = 0;
     const reserve = Math.max(30, cons[b] * 12);
     // eccedenze e carenze passano dal mercato mondiale (se l'amministrazione commercia da sola)
-    if (n.autoScambi !== false || n.id !== s.giocatore) stock = autoTrade(s, n, b, stock, reserve, trade);
+    if (n.autoScambi !== false || !isHuman(s, n.id)) stock = autoTrade(s, n, b, stock, reserve, trade);
     if (b === 'grano' && stock < 0) {
       // carestia
       const granai = mine.some((p) => (p.edifici.granaio ?? 0) > 0);
       for (const p of mine) { p.pop *= granai ? 0.998 : 0.995; p.malcontento = clamp(p.malcontento + 2, 0, 100); }
       n.stabilita = clamp(n.stabilita - 1, 0, 100);
-      if (n.id === s.giocatore && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Carestia! Il grano non basta a sfamare il popolo e le truppe.', 'economia', undefined, [n.id]);
+      if (isHuman(s, n.id) && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Carestia! Il grano non basta a sfamare il popolo e le truppe.', 'economia', undefined, [n.id]);
     }
     if (b === 'lusso' && stock > reserve) n.stabilita = clamp(n.stabilita + 0.2, 0, 100);
     n.beni[b] = Math.max(0, stock);
@@ -140,7 +140,7 @@ export function monthlyNation(s: GameState, n: Nation) {
     if (n.oro < 0) {
       n.stabilita = clamp(n.stabilita - 1.5, 0, 100);
       for (const a of s.armate) if (a.owner === n.id) a.morale = Math.max(0, a.morale - 0.05);
-      if (n.id === s.giocatore && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Il tesoro è vuoto: le truppe non ricevono la paga e il malcontento cresce.', 'economia', undefined, [n.id]);
+      if (isHuman(s, n.id) && Math.floor(s.giorno / 30) % 3 === 0) log(s, 'Il tesoro è vuoto: le truppe non ricevono la paga e il malcontento cresce.', 'economia', undefined, [n.id]);
     }
   }
 }
@@ -172,7 +172,7 @@ function research(s: GameState, n: Nation, sapere: number) {
   const done = (t: TechDef) => {
     n.tech.push(t.id);
     if (t.id === 'elefanti') n.elefanti = true;
-    if (n.id === s.giocatore) log(s, `I nostri studiosi completano: ${t.nome}.`, 'economia', undefined, [n.id]);
+    if (isHuman(s, n.id)) log(s, `I nostri studiosi completano: ${t.nome}.`, 'economia', undefined, [n.id]);
   };
   if (cur && n.progC >= techCost(cur)) { n.progC -= techCost(cur); done(cur); n.ricerca = null; }
   if (curM && n.progM >= techCost(curM)) { n.progM -= techCost(curM); done(curM); n.ricercaM = null; }
@@ -351,7 +351,7 @@ export function dailyProduction(s: GameState) {
         const e = p.cantiere.e;
         p.edifici[e] = (p.edifici[e] ?? 0) + 1;
         if (e === 'fattorie') p.popMax *= 1.15;
-        if (p.owner === s.giocatore) log(s, `Completato: ${EDIFICI[e].nome} (livello ${p.edifici[e]}) a ${p.citta}.`, 'economia', p.id, [p.owner]);
+        if (isHuman(s, p.owner)) log(s, `Completato: ${EDIFICI[e].nome} (livello ${p.edifici[e]}) a ${p.citta}.`, 'economia', p.id, [p.owner]);
         p.cantiere = undefined;
       }
     }
@@ -372,7 +372,7 @@ export function dailyProduction(s: GameState) {
           a.morale = 0.8;
           s.armate.push(a);
         }
-        if (r.owner === s.giocatore) log(s, `Nuove truppe pronte a ${p.citta} (${Math.round(totalMen(r.units))} uomini).`, 'guerra', p.id, [r.owner]);
+        if (isHuman(s, r.owner)) log(s, `Nuove truppe pronte a ${p.citta} (${Math.round(totalMen(r.units))} uomini).`, 'guerra', p.id, [r.owner]);
       }
       if (!p.addestramento.length) p.addestramento = undefined;
     }
@@ -386,7 +386,7 @@ export function dailyProduction(s: GameState) {
         const host = s.armate.find((a) => a.owner === r.owner && a.loc === sea && a.kind === 'mare' && !a.path.length && !a.battaglia);
         if (host) for (const [t, k] of Object.entries(r.ships)) host.ships[t as ShipType] = (host.ships[t as ShipType] ?? 0) + (k ?? 0);
         else s.armate.push(newFleet(s, r.owner, sea, { ...r.ships }));
-        if (r.owner === s.giocatore) log(s, `Nuove navi varate a ${p.citta}.`, 'guerra', p.id, [r.owner]);
+        if (isHuman(s, r.owner)) log(s, `Nuove navi varate a ${p.citta}.`, 'guerra', p.id, [r.owner]);
       }
       if (!p.cantiereNavale.length) p.cantiereNavale = undefined;
     }

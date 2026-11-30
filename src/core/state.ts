@@ -117,6 +117,10 @@ export function pickBene(p: { id: string; terreno: Terreno; pop: number }): Bene
 }
 
 export const FREE = 'nessuno';
+// nazione guidata da una persona (in single player: il giocatore; online: tutti i partecipanti)
+export function isHuman(s: GameState, id: string) {
+  return s.umani ? s.umani.includes(id) : id === s.giocatore;
+}
 
 // ——— scenario del 1490: confini dai punti d'ancoraggio, nomi dell'epoca ———
 interface Scen { defs: NationDef[]; owners: Record<string, string>; cult: Record<string, string>; names: Record<string, { citta?: string; nome?: string }>; src: Record<string, Nation1490> }

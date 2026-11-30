@@ -1,0 +1,11 @@
+# Render Blueprint: server multigiocatore di Ecumene (cartella server/)
+services:
+  - type: web
+    name: ecumene-server
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
+    plan: free
+    healthCheckPath: /
+    autoDeploy: true

@@ -6,6 +6,8 @@ import type { GameState } from './core/types';
 import { MapView } from './render/mapview';
 import { App, type Game } from './ui/app';
 import { Menu } from './ui/menu';
+import { exec } from './core/commands';
+import { Net } from './net/net';
 
 const SAVE_KEY = 'ecumene-salvataggio-v2';
 // giorni simulati al secondo per ciascuna velocità
@@ -26,6 +28,7 @@ const game: Game = {
     app.afterStart();
   },
   save() {
+    if (this.net) return; // la partita online vive sul server e sui dispositivi dei giocatori
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); } catch { /* memoria non disponibile */ }
   },
   load() {
@@ -43,6 +46,7 @@ const game: Game = {
     try { return !!localStorage.getItem(SAVE_KEY); } catch { return false; }
   },
   setSpeed(n: number) {
+    if (net) { net.setSpeed(n); return; }
     this.speed = n;
     app.renderTop();
   },
@@ -54,6 +58,77 @@ const app = new App(game, view);
 const menu = new Menu(document.getElementById('ui')!, view, () => game.state, () => game.hasSave(), (nid) => game.start(nid), () => { if (game.load()) { menu.close(); view.mode = 'politico'; view.started = true; app.afterStart(); } },
   (id) => { scenario = id; game.state = createState('nessuno', undefined, id); view.invalidate(); });
 menu.showMain();
+
+// ——— partita online ———
+let net: Net | null = null, lastTickT = 0, lastHashDay = -1, previewScen = '';
+// impronta dello stato per controllare che tutti i dispositivi abbiano lo stesso mondo
+function stateHash(s: GameState) {
+  let h = s.giorno | 0;
+  const mix = (v: number) => { h = (Math.imul(h, 31) + (v | 0)) | 0; };
+  for (const n of Object.values(s.nazioni)) { mix(Math.round(n.oro)); mix(n.tech.length); mix(Math.round(n.stabilita)); }
+  for (const p of Object.values(s.province)) { mix(p.owner.length * 7 + p.owner.charCodeAt(0)); mix(Math.round(p.pop)); }
+  for (const a of s.armate) { mix(a.id); mix(a.loc.charCodeAt(0) + a.loc.length); mix(Math.round(Object.values(a.units).reduce((t, x) => t + (x ?? 0), 0))); }
+  return String(h);
+}
+function previewFor(id: string) {
+  if (previewScen === id) return;
+  previewScen = id;
+  game.state = createState('nessuno', 1, id);
+  view.invalidate();
+}
+menu.onOnline = async (o) => {
+  net?.close();
+  const n = new Net(o.server, o.name, {
+    room: (x) => { if (!game.started) { previewFor(x.scenario); menu.showRoom(x); } else app.renderTop(); },
+    start: (x, seed, scen) => {
+      const mine = x.myNation;
+      game.state = createState(mine ?? 'nessuno', seed, scen);
+      game.state.umani = x.players.filter((p) => p.nation).map((p) => p.nation!);
+      game.net = { send: (c, ok) => x.send(c, ok), chat: (t) => x.chat(t), get code() { return x.code; }, get players() { return x.players; } };
+      game.started = true; game.speed = x.speed;
+      menu.lobby = null; menu.close();
+      view.mode = 'politico'; view.started = true; view.invalidate();
+      app.afterStart();
+    },
+    speed: (v) => { game.speed = v; lastTickT = performance.now(); app.renderTop(); },
+    chat: (from, text) => app.chatMsg(from, text),
+    error: (msg) => app.flash(msg, false),
+    closed: () => { if (game.started) app.flash('Connessione al server persa: la partita è in pausa.', false); },
+    needState: (forId) => n.sendState(forId, JSON.stringify(game.state)),
+    state: (seq, data) => {
+      // copia completa dall'host: si riparte da lì
+      const st = JSON.parse(data) as GameState;
+      st.giocatore = n.myNation ?? st.giocatore;
+      game.state = st;
+      applySeaNames(st.nomiMari);
+      n.lastN = seq; n.queue = n.queue.filter((m) => m.n > seq); n.waitingState = false;
+      view.invalidate(); app.refresh();
+    },
+  });
+  try { await n.connect(o.room ? { room: o.room } : { create: o.create }); } catch (e) { return (e as Error).message; }
+  net = n;
+  return null;
+};
+menu.onLeave = () => { net?.close(); net = null; game.net = null; menu.close(); menu.showMain(); };
+// esegue i giorni e i comandi arrivati dal server, nello stesso ordine per tutti
+function runNet(now: number) {
+  if (!net || !game.started || net.waitingState) return;
+  let ticks = 0, cmds = 0;
+  while (net.queue.length && ticks < 30) {
+    const m = net.queue.shift()!;
+    if (m.n <= net.lastN) continue;
+    net.lastN = m.n;
+    if (m.t === 'tick') {
+      tick(game.state); ticks++; lastTickT = now;
+      if (game.state.giorno % 30 === 0 && game.state.giorno !== lastHashDay) { lastHashDay = game.state.giorno; net.hash(game.state.giorno, stateHash(game.state)); }
+    } else {
+      const r = exec(game.state, m.from, m.c);
+      cmds++;
+      if (m.pid === net.you) { const ok = net.pending.get(m.id); net.pending.delete(m.id); app.report(r, ok); }
+    }
+  }
+  if (cmds) app.refresh();
+}
 // accesso per il debug dalla console del browser
 (window as unknown as Record<string, unknown>).ecumene = { game, app, view, get menu() { return menu; } };
 
@@ -62,7 +137,8 @@ let acc = 0, last = performance.now(), uiT = 0, lastYear = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (game.started && game.speed > 0 && !app.modalEl) {
+  if (net) runNet(now);
+  else if (game.started && game.speed > 0 && !app.modalEl) {
     acc += dt * DPS[game.speed];
     let n = 0;
     while (acc >= 1 && n < 8) {
@@ -76,7 +152,7 @@ function frame(now: number) {
   }
   if (!game.started && !menu.selecting) { view.cam.x += dt * 8 / view.cam.scale; if (view.cam.x > 6500) view.cam.x = 1500; }
   // in pausa le truppe restano esattamente dove sono (la frazione di giorno non si azzera)
-  view.frac = Math.min(acc, 0.999);
+  view.frac = net ? (game.speed > 0 ? Math.min(0.999, ((now - lastTickT) / 1000) * DPS[game.speed]) : view.frac) : Math.min(acc, 0.999);
   view.draw(dt);
   uiT += dt;
   if (uiT > 0.2) { uiT = 0; app.update(); }

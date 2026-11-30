@@ -201,6 +201,7 @@ export interface GameState {
   guerreFuture: { giorno: number; nome: string; att: string[]; dif: string[]; avvisato?: boolean }[];
   mercato?: Mercato;
   scenario?: string; // 'punica' | '1490'
+  umani?: string[]; // nazioni guidate da giocatori (partita a più giocatori)
   anno0?: number; // anno d'inizio (negativo = a.C.)
   scoperte?: { america?: boolean };
   nomiMari?: Record<string, string>;

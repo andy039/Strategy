@@ -27,6 +27,7 @@ import { nodePos, type MapMode, type MapView } from '../render/mapview';
 import { bar, grab, h, icon, initials, lvl, sheetDrag } from './dom';
 import { bestOffers, buyNow, cancelOffer, market, postOffer, quoteNow, sellNow } from '../core/market';
 import { armyVisible } from '../core/vision';
+import { exec, type Cmd } from '../core/commands';
 
 export interface Game {
   state: GameState;
@@ -37,6 +38,8 @@ export interface Game {
   load(): boolean;
   hasSave(): boolean;
   setSpeed(n: number): void;
+  // partita online: i comandi passano dal server
+  net?: { send(c: Cmd, okMsg?: string): void; chat(text: string): void; code: string; players: { name: string; nation: string | null; online: boolean }[] } | null;
 }
 
 type PanelRef =
@@ -106,12 +109,22 @@ export class App {
     const war = s.guerreFuture.find((w) => [...w.att, ...w.dif].includes(n.id));
     const enemy = war ? (war.att.includes(n.id) ? war.dif : war.att).map((x) => s.nazioni[x]?.nome).join(' e ') : '';
     const testo = [
-      `${n.nome}, ${formatYear(0, startYearOf(s))}. Al potere c’è ${n.sovrano.nome} (${GOVERNI[n.governo]?.nome.toLowerCase()}). Governi ${provincesOf(s, n.id).length} province con ${fmtPop(nationPop(s, n.id))} di abitanti.`,
+      `${n.nome}, ${formatYear(0, startYearOf(s))} Al potere c’è ${n.sovrano.nome} (${GOVERNI[n.governo]?.nome.toLowerCase()}). Governi ${provincesOf(s, n.id).length} province con ${fmtPop(nationPop(s, n.id))} di abitanti.`,
       neigh.length ? `Confini con: ${neigh.join(', ')}.` : '',
       war ? `Attenzione: i rapporti con ${enemy} stanno precipitando. Tra circa ${Math.round(war.giorno / 30)} mesi scoppierà la ${war.nome}: hai tempo per prepararti.` : 'Per ora nessuna guerra ti minaccia: nei primi anni nessuna potenza ti dichiarerà guerra.',
       'Il gioco è in pausa. Scegli le ricerche nell’albero tecnologico, controlla il governo e le scorte di grano, poi premi 1–3 per far scorrere il tempo.',
     ].filter(Boolean).join('\n\n');
-    askEvent(s, { tipo: 'info', per: n.id, titolo: `Benvenuto, ${govTitle(n.governo, s.scenario).toLowerCase()}`, testo, scelte: [{ testo: 'Iniziamo', azione: 'ok' }] });
+    const titolo = `Benvenuto, ${govTitle(n.governo, s.scenario).toLowerCase()}`;
+    // online il benvenuto è solo locale: non deve cambiare il mondo condiviso
+    if (this.game.net) {
+      if (this.modalEl) return;
+      const close = () => { this.modalEl?.remove(); this.modalEl = null; };
+      this.modalEl = h('div', { class: 'modal-wrap' }, h('div', { class: 'modal glass' }, h('h2', null, titolo), ...testo.replace('Il gioco è in pausa.', 'Partita online: il tempo scorre per tutti insieme.').split('\n\n').map((t) => h('p', null, t)),
+        h('div', { class: 'choices' }, h('button', { class: 'btn primary', onclick: close }, 'Iniziamo'))));
+      this.ui.append(this.modalEl);
+      return;
+    }
+    askEvent(s, { tipo: 'info', per: n.id, titolo, testo, scelte: [{ testo: 'Iniziamo', azione: 'ok' }] });
   }
 
   // ——— barra superiore ———
@@ -148,7 +161,8 @@ export class App {
         h('div', null, h('div', { class: 'date' }, formatDate(s.giorno, startYearOf(this.s))), h('div', { class: 'era' }, `Era: ${ERE[tierEra(eraOf(n))]}`)),
         ...speeds,
         h('button', { class: 'iconbtn' + (this.layersOpen ? ' on' : ''), title: 'Tipo di mappa', html: LAYERS_ICON, onclick: (e: Event) => { e.stopPropagation(); this.layersOpen = !this.layersOpen; this.renderTop(); } }),
-        h('button', { class: 'iconbtn save', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
+        this.game.net ? h('button', { class: 'iconbtn online', title: 'Partita online: giocatori e chat', onclick: () => this.toggleChat(), html: ONLINE_ICON }, this.chatUnread ? h('i', { class: 'dot' }) : null) : null,
+        this.game.net ? null : h('button', { class: 'iconbtn save', title: 'Salva', html: ICON.pergamena, onclick: () => { this.game.save(); this.flash('Partita salvata.', true); } })),
     );
     this.renderLayers();
   }
@@ -255,13 +269,18 @@ export class App {
       extra ?? null,
       h('button', { class: 'iconbtn', title: 'Chiudi (Esc)', html: ICON.chiudi, onclick: () => this.closePanel() }));
   }
-  private act(fn: () => string | null | boolean | void, okMsg?: string) {
-    const r = fn();
-    bumpMods();
-    if (typeof r === 'string') this.flash(r, false);
+  // ogni azione del giocatore è un comando: eseguito subito in locale, oppure inviato agli altri nella partita online
+  private cmd(c: Cmd, okMsg?: string, onSent?: () => void) {
+    if (this.game.net) { this.game.net.send(c, okMsg); onSent?.(); return; }
+    const r = exec(this.s, this.s.giocatore, c);
+    this.report(r, okMsg);
+    if (typeof r !== 'string' && r !== false) onSent?.();
+    this.refresh();
+  }
+  report(r: unknown, okMsg?: string) {
+    if (typeof r === 'string') this.flash(r, !/inviat/.test(r));
     else if (r === false) this.flash('Proposta respinta.', false);
     else if (okMsg) this.flash(okMsg, true);
-    this.refresh();
   }
   // conferma dentro il gioco (le finestre del browser non sono sempre disponibili)
   ask(titolo: string, testo: string, conferma: string, onYes: () => void) {
@@ -314,7 +333,7 @@ export class App {
       body.append(h('div', { class: 'sec' }, h('h3', null, 'Risorsa e gestione'),
         h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Bene principale'), h('span', { class: 'v' }, BENI[p.bene].nome)),
         h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Produzione al mese'), h('span', { class: 'v' }, Object.entries(g).map(([b, v]) => `${BENI[b as Bene].nome.split(' ')[0]} ${num(v ?? 0, 1)}`).join(' · ') || '—')),
-        mine ? h('div', { style: 'margin-top:6px' }, h('select', { onchange: (e: Event) => this.act(() => { if (p.focusDa !== undefined && s.giorno - p.focusDa < 360) return 'Il focus si può cambiare una volta l’anno'; p.focus = (e.target as HTMLSelectElement).value; p.focusDa = s.giorno; return null; }, 'Focus della provincia aggiornato.') },
+        mine ? h('div', { style: 'margin-top:6px' }, h('select', { onchange: (e: Event) => this.cmd({ k: 'focus', p: id, v: (e.target as HTMLSelectElement).value }, 'Focus della provincia aggiornato.') },
           ...Object.entries(FOCUS).map(([k, f]) => h('option', { value: k, selected: p.focus === k }, `Focus: ${f.nome} — ${f.descr}`)))) : null));
     } else {
       const c = colonyCost(p, this.me, overseas(s, this.me, id));
@@ -322,7 +341,7 @@ export class App {
       body.append(h('div', { class: 'sec' }, h('h3', null, 'Terra senza Stato'),
         h('div', { class: 'note' }, `Qui vivono popolazioni ${p.cultura} senza un regno organizzato. Puoi fondarvi una colonia: ${c.oro} talenti, 1.000 coloni, ${c.giorni} giorni.`),
         p.colonia ? h('div', { class: 'note', style: 'margin-top:6px' }, `Colonia di ${s.nazioni[p.colonia.owner]?.nome} in fondazione: ${p.colonia.giorni} giorni.`) : null,
-        h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn primary', disabled: !!err, title: err ?? '', onclick: () => this.act(() => colonize(s, s.giocatore, id), 'La spedizione dei coloni è partita.') }, 'Fonda una colonia')),
+        h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn primary', disabled: !!err, title: err ?? '', onclick: () => this.cmd({ k: 'colonize', p: id }, 'La spedizione dei coloni è partita.') }, 'Fonda una colonia')),
         err ? h('div', { class: 'note', style: 'margin-top:4px' }, err) : null));
     }
     if (p.assedio) {
@@ -344,7 +363,7 @@ export class App {
         const mat = Object.entries(beni).map(([b, v]) => `${v} ${BENI[b as Bene].nome.split(' ')[0].toLowerCase()}`).join(', ');
         bsec.append(h('div', { class: 'row' },
           h('div', { class: 'grow' }, h('div', { class: 't' }, EDIFICI[e].nome, ' ', lvl(lv, max)), h('div', { class: 's' }, EDIFICI[e].descr + (mat ? ` · materiali: ${mat}` : ''))),
-          lv < max ? h('button', { class: 'btn small', disabled: !!err, title: err ?? '', onclick: () => this.act(() => startBuilding(s, s.giocatore, id, e as Edificio), `Cantiere avviato: ${EDIFICI[e].nome}.`) }, `${costo} t · ${giorni} g`) : h('span', { class: 'tag' }, 'Max')));
+          lv < max ? h('button', { class: 'btn small', disabled: !!err, title: err ?? '', onclick: () => this.cmd({ k: 'build', p: id, e: e as Edificio }, `Cantiere avviato: ${EDIFICI[e].nome}.`) }, `${costo} t · ${giorni} g`) : h('span', { class: 'tag' }, 'Max')));
       }
       body.append(bsec);
       // reclutamento
@@ -364,7 +383,7 @@ export class App {
         const err = canRecruit(s, s.giocatore, id, units);
         const mat = Object.entries(c.beni).map(([b, v]) => `${Math.ceil(v ?? 0)} ${BENI[b as Bene].nome.split(' ')[0].toLowerCase()}`).join(', ');
         rsec.append(h('div', { class: 'row' }, h('div', { class: 'grow s' }, `Totale: ${fmtMen(c.totale)} uomini${c.men !== c.totale ? ` (manodopera ${fmtMen(c.men)})` : ''} · ${c.oro} talenti${mat ? ` · ${mat}` : ''} · 45 giorni`),
-          h('button', { class: 'btn primary small', disabled: !!err, title: err ?? '', onclick: () => this.act(() => { const r = recruit(s, s.giocatore, id, units); if (!r) this.recruitDraft = {}; return r; }, 'Addestramento iniziato.') }, 'Addestra')));
+          h('button', { class: 'btn primary small', disabled: !!err, title: err ?? '', onclick: () => this.cmd({ k: 'recruit', p: id, units }, 'Addestramento iniziato.', () => (this.recruitDraft = {})) }, 'Addestra')));
         if (p.addestramento?.length) rsec.append(h('div', { class: 'note' }, `In addestramento: ${p.addestramento.map((r) => `${fmtMen(totalMen(r.units))} (${r.giorni} g)`).join(', ')}`));
         body.append(rsec);
         if (p.costiera && ((p.edifici.porto ?? 0) > 0 || p.capitale)) {
@@ -377,7 +396,7 @@ export class App {
               h('div', { class: 'st' }, h('span', null, `forza ${SHIPS[t].forza}`), h('span', null, `${SHIPS[t].costo * 10} t per squadra`), h('span', null, `${SHIPS[t].velocita} km/g`))));
           }
           const err2 = canBuildShips(s, s.giocatore, id, ships);
-          ssec.append(h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', disabled: !!err2, title: err2 ?? '', onclick: () => this.act(() => { const r = buildShips(s, s.giocatore, id, ships); if (!r) this.shipDraft = {}; return r; }, 'Navi in costruzione (60 giorni).') }, 'Vara la flotta')));
+          ssec.append(h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', disabled: !!err2, title: err2 ?? '', onclick: () => this.cmd({ k: 'ships', p: id, ships }, 'Navi in costruzione (60 giorni).', () => (this.shipDraft = {})) }, 'Vara la flotta')));
           body.append(ssec);
         }
       }
@@ -438,15 +457,15 @@ export class App {
     if (mine) {
       const used = new Set(s.armate.filter((x) => x.owner === a.owner && x.generale && x.id !== a.id).map((x) => x.generale!.id));
       const free = n.generali.filter((g) => !used.has(g.id));
-      const sel = h('select', { onchange: (e: Event) => { const v = Number((e.target as HTMLSelectElement).value); a.generale = n.generali.find((g) => g.id === v) ?? null; this.refresh(); } },
+      const sel = h('select', { onchange: (e: Event) => this.cmd({ k: 'assignGen', army: a.id, gen: Number((e.target as HTMLSelectElement).value) }) },
         h('option', { value: '0' }, '— nessuno —'), ...free.map((g) => h('option', { value: g.id, selected: a.generale?.id === g.id }, `${g.nome} (${g.abilita}${g.tratto ? ', ' + g.tratto : ''})`)));
-      gsec.append(h('div', { style: 'display:flex;gap:8px;margin-top:6px' }, sel, h('button', { class: 'btn small', disabled: n.oro < 50, title: 'Costa 50 talenti', onclick: () => this.act(() => { n.oro -= 50; const g = makeGenerale(s, n.cultura); n.generali.push(g); a.generale = g; return null; }, 'Nuovo comandante nominato.') }, 'Nomina (50 t)')));
+      gsec.append(h('div', { style: 'display:flex;gap:8px;margin-top:6px' }, sel, h('button', { class: 'btn small', disabled: n.oro < 50, title: 'Costa 50 talenti', onclick: () => this.cmd({ k: 'newGen', army: a.id }, 'Nuovo comandante nominato.') }, 'Nomina (50 t)')));
     }
     body.append(gsec);
     if (a.kind === 'terra') {
       const tsec = h('div', { class: 'sec' }, h('h3', null, 'Tattica preferita'));
       if (mine) {
-        tsec.append(h('select', { onchange: (e: Event) => { a.tattica = (e.target as HTMLSelectElement).value as Tattica | 'auto'; this.refresh(); } },
+        tsec.append(h('select', { onchange: (e: Event) => this.cmd({ k: 'tactic', army: a.id, t: (e.target as HTMLSelectElement).value as Tattica | 'auto' }) },
           h('option', { value: 'auto', selected: a.tattica === 'auto' }, 'Decide il generale'),
           ...unlockedTactics(n).map((t) => h('option', { value: t, selected: a.tattica === t }, TATTICHE[t].nome))));
         const locked = (Object.keys(TATTICHE) as Tattica[]).filter((t) => !unlockedTactics(n).includes(t));
@@ -464,12 +483,12 @@ export class App {
       const besieging = pr?.assedio && sameSide(s, pr.assedio.assediante, a.owner) && fortLevel(s, pr) > 0;
       peek.append(h('div', { class: 'btns' },
         h('button', { class: 'btn primary', disabled: !!a.battaglia || a.ritirata > 0, onclick: () => this.setTargeting(a.id) }, 'Muovi'),
-        a.path.length ? h('button', { class: 'btn', onclick: () => this.act(() => { a.path = []; a.progress = 0; return null; }) }, 'Fermati') : null,
-        besieging ? h('button', { class: 'btn danger', onclick: () => this.act(() => { a.assalto = true; return null; }, 'Assalto alle mura ordinato!') }, 'Assalta') : null,
-        others.length ? h('button', { class: 'btn', onclick: () => this.act(() => { for (const o of others) mergeArmies(s, a, o); return null; }, 'Eserciti riuniti.') }, `Unisci (${others.length})`) : null,
-        a.kind === 'terra' ? h('button', { class: 'btn', disabled: !!a.path.length || !!a.battaglia, onclick: () => this.act(() => { const b = splitArmy(s, a, newArmy); return b ? null : 'Impossibile dividere'; }, 'Esercito diviso in due.') }, 'Dividi') : null,
+        a.path.length ? h('button', { class: 'btn', onclick: () => this.cmd({ k: 'stop', army: a.id }) }, 'Fermati') : null,
+        besieging ? h('button', { class: 'btn danger', onclick: () => this.cmd({ k: 'assault', army: a.id }, 'Assalto alle mura ordinato!') }, 'Assalta') : null,
+        others.length ? h('button', { class: 'btn', onclick: () => this.cmd({ k: 'merge', army: a.id }, 'Eserciti riuniti.') }, `Unisci (${others.length})`) : null,
+        a.kind === 'terra' ? h('button', { class: 'btn', disabled: !!a.path.length || !!a.battaglia, onclick: () => this.cmd({ k: 'split', army: a.id }, 'Esercito diviso in due.') }, 'Dividi') : null,
         a.battaglia ? h('button', { class: 'btn danger', onclick: () => this.open({ k: 'battle', id: a.battaglia! }) }, 'Battaglia') : null,
-        h('button', { class: 'btn danger', disabled: !!a.battaglia, onclick: () => this.ask(`Congedare ${a.nome}?`, 'Gli uomini tornano alle loro case: parte di loro rientra nella manodopera.', 'Congeda', () => this.act(() => { disband(s, a); this.closePanel(); return null; })) }, 'Congeda')));
+        h('button', { class: 'btn danger', disabled: !!a.battaglia, onclick: () => this.ask(`Congedare ${a.nome}?`, 'Gli uomini tornano alle loro case: parte di loro rientra nella manodopera.', 'Congeda', () => { this.closePanel(); this.cmd({ k: 'disband', army: a.id }); }) }, 'Congeda')));
     } else if (a.battaglia) peek.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => this.open({ k: 'battle', id: a.battaglia! }) }, 'Segui la battaglia')));
     peek.append(h('div', { class: 'peek-more note' }, this.collapsed ? 'Trascina in su per i dettagli' : ''));
     if (mine) body.append(h('div', { class: 'note', style: 'margin-top:12px' }, 'Suggerimento: con un esercito selezionato, clic destro sulla mappa per muoverlo.'));
@@ -527,7 +546,7 @@ export class App {
     if (mine && ered && n.famiglia.length) {
       dsec.append(h('div', { class: 'note', style: 'margin:6px 0 4px' }, 'Famiglia regnante — puoi designare un erede diverso dal primogenito (costa prestigio e un po’ di stabilità).'));
       n.famiglia.forEach((f, i) => dsec.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 't' }, f.nome, n.erede === f ? ' · erede' : ''), h('div', { class: 's' }, `${Math.floor(f.eta)} anni · amm ${f.amm}, dip ${f.dip}, mil ${f.mil}${f.tratti.length ? ' · ' + f.tratti.join(', ') : ''}`)),
-        n.erede !== f ? h('button', { class: 'btn small', onclick: () => this.act(() => designateHeir(s, n.id, i), `${f.nome} è il nuovo erede.`) }, 'Designa erede') : null)));
+        n.erede !== f ? h('button', { class: 'btn small', onclick: () => this.cmd({ k: 'heir', i }, `${f.nome} è il nuovo erede.`) }, 'Designa erede') : null)));
     }
     body.append(h('div', { class: 'sec tags' }, h('span', { class: 'tag' }, GOVERNI[n.governo]?.nome ?? GOV[n.governo]), h('span', { class: 'tag' }, `Cultura ${n.cultura}`), n.signore ? h('span', { class: 'tag amber' }, `Vassallo di ${s.nazioni[n.signore]?.nome}`) : null,
       !mine && atWar(s, s.giocatore, id) ? h('span', { class: 'tag red' }, 'In guerra con noi') : null, !mine && sameSide(s, s.giocatore, id) ? h('span', { class: 'tag green' }, 'Alleato') : null), dsec);
@@ -536,7 +555,7 @@ export class App {
       stat('Tesoro', `${num(n.oro)} t`), stat('Popolazione', fmtPop(nationPop(s, id))), stat('Province', String(provincesOf(s, id).length)),
       stat('Potenza militare', num(nationPower(s, id) / 1000, 0)), stat('Prestigio', num(n.prestigio, 0))));
     if (mine) {
-      const tsel = h('select', { onchange: (e: Event) => { n.tasse = Number((e.target as HTMLSelectElement).value) as 0 | 1 | 2; this.refresh(); } },
+      const tsel = h('select', { onchange: (e: Event) => this.cmd({ k: 'taxes', v: Number((e.target as HTMLSelectElement).value) as 0 | 1 | 2 }) },
         ...['Basse (−30% entrate, +stabilità)', 'Normali', 'Alte (+35% entrate, −stabilità, +malcontento)'].map((t, i) => h('option', { value: i, selected: n.tasse === i }, t)));
       body.append(h('div', { class: 'sec' }, h('h3', null, 'Bilancio mensile'),
         h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Tasse'), h('span', { class: 'v' }, num(b.tasse, 1))),
@@ -608,23 +627,23 @@ export class App {
       const leader = war.att[0] === me.id || war.dif[0] === me.id;
       const enemyLeader = war.att[0] === n.id || war.dif[0] === n.id;
       if (leader && enemyLeader) box.append(this.peaceBuilder(war));
-      else if (!leader) box.append(h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: () => this.act(() => { leaveWar(s, war, me.id); return null; }, 'Abbiamo firmato una pace separata.') }, 'Pace separata')),
+      else if (!leader) box.append(h('div', { class: 'btns', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: () => this.cmd({ k: 'leaveWar', war: war.id }, 'Abbiamo firmato una pace separata.') }, 'Pace separata')),
         h('div', { class: 'note', style: 'margin-top:6px' }, 'Solo i capi delle due coalizioni possono negoziare i termini della pace.'));
       else box.append(h('div', { class: 'note', style: 'margin-top:6px' }, `Per trattare la pace rivolgiti al capo della coalizione nemica: ${s.nazioni[war.att[0] === me.id ? war.dif[0] : war.att[0]]?.nome}.`));
       return box;
     }
     const dwErr = canDeclareWar(s, me.id, n.id);
     const ally = me.alleati.includes(n.id);
-    const gifts = [50, 100, 250].map((g) => h('button', { class: 'btn small', disabled: me.oro < g, onclick: () => this.act(() => sendGift(s, me.id, n.id, g), `Dono di ${g} talenti inviato.`) }, `Dono ${g} t`));
+    const gifts = [50, 100, 250].map((g) => h('button', { class: 'btn small', disabled: me.oro < g, onclick: () => this.cmd({ k: 'gift', to: n.id, oro: g }, `Dono di ${g} talenti inviato.`) }, `Dono ${g} t`));
     box.append(h('div', { class: 'btns' },
       h('button', { class: 'btn danger', disabled: !!dwErr, title: dwErr ?? '', onclick: () => {
         const warn = ally ? ' Tradire un alleato costa molta stabilità.' : (me.tregue[n.id] ?? 0) > s.giorno ? ' Rompere una tregua costa stabilità e prestigio.' : '';
-        this.ask(`Dichiarare guerra a ${n.nome}?`, `I loro alleati potrebbero intervenire.${warn}`, 'Dichiara guerra', () => this.act(() => declareWar(s, me.id, n.id), 'La guerra è dichiarata.'));
+        this.ask(`Dichiarare guerra a ${n.nome}?`, `I loro alleati potrebbero intervenire.${warn}`, 'Dichiara guerra', () => this.cmd({ k: 'declare', to: n.id }, 'La guerra è dichiarata.'));
       } }, 'Dichiara guerra'),
-      ally ? h('button', { class: 'btn', onclick: () => this.act(() => { breakAlliance(s, me.id, n.id); n.opinione[me.id] = (n.opinione[me.id] ?? 0) - 30; return null; }, 'Alleanza sciolta.') }, 'Rompi alleanza')
-        : h('button', { class: 'btn', disabled: !!n.signore || !!me.signore, onclick: () => this.act(() => proposeAlliance(s, me.id, n.id), `${n.nome} accetta l’alleanza!`) }, 'Proponi alleanza'),
-      n.signore === me.id ? h('button', { class: 'btn', title: `Costo ${annexCost(s, n.id)} talenti, serve opinione ≥ 40`, onclick: () => this.act(() => annexVassal(s, me.id, n.id), `${n.nome} è annessa.`) }, `Annetti (${annexCost(s, n.id)} t)`)
-        : h('button', { class: 'btn', disabled: !!n.signore || !!me.signore, onclick: () => this.act(() => demandVassal(s, me.id, n.id), `${n.nome} accetta di diventare nostro vassallo.`) }, 'Chiedi vassallaggio'),
+      ally ? h('button', { class: 'btn', onclick: () => this.cmd({ k: 'breakAlly', to: n.id }, 'Alleanza sciolta.') }, 'Rompi alleanza')
+        : h('button', { class: 'btn', disabled: !!n.signore || !!me.signore, onclick: () => this.cmd({ k: 'ally', to: n.id }, `${n.nome} accetta l’alleanza!`) }, 'Proponi alleanza'),
+      n.signore === me.id ? h('button', { class: 'btn', title: `Costo ${annexCost(s, n.id)} talenti, serve opinione ≥ 40`, onclick: () => this.cmd({ k: 'annex', to: n.id }, `${n.nome} è annessa.`) }, `Annetti (${annexCost(s, n.id)} t)`)
+        : h('button', { class: 'btn', disabled: !!n.signore || !!me.signore, onclick: () => this.cmd({ k: 'vassal', to: n.id }, `${n.nome} accetta di diventare nostro vassallo.`) }, 'Chiedi vassallaggio'),
       ...gifts));
     box.append(h('div', { class: 'note', style: 'margin-top:8px' }, 'L’alleanza dipende dall’opinione e dai nemici comuni; il vassallaggio è accettato solo da chi è molto più debole e ci stima. Senza rivendicazioni, dichiarare guerra costa stabilità.'));
     return box;
@@ -678,9 +697,9 @@ export class App {
     box.append(h('div', { class: 'note', style: 'margin-top:8px' }, `Valore richiesto: ${Math.round(cost)} · punteggio di guerra: ${Math.round(warScore(s, w) * (mySide === 'att' ? 1 : -1))}`),
       h('div', { class: ok ? 'ok' : 'err', style: 'margin-top:4px' }, ok ? 'Il nemico accetterebbe questi termini.' : 'Il nemico rifiuterebbe questi termini.'),
       h('div', { class: 'btns', style: 'margin-top:8px' },
-        h('button', { class: 'btn primary', onclick: () => this.act(() => { if (!aiAcceptsPeace(s, w, terms, enemySide)) return false; makePeace(s, w, terms, mySide); this.peaceDraft = null; return null; }, 'La pace è firmata.') }, 'Proponi la pace')));
+        h('button', { class: 'btn primary', onclick: () => this.cmd({ k: 'peace', war: w.id, terms, side: mySide }, 'La pace è firmata.', () => (this.peaceDraft = null)) }, 'Proponi la pace')));
     if (warScore(s, w) * (mySide === 'att' ? 1 : -1) < -15) box.append(h('div', { class: 'note', style: 'margin-top:6px' }, `Il nemico chiede: ${describeTerms(s, bestDemand(s, w, enemySide, -warScore(s, w) * (mySide === 'att' ? 1 : -1)) ?? { tipo: 'bianca' })}.`),
-      h('button', { class: 'btn danger small', style: 'margin-top:6px', onclick: () => this.act(() => { const t = bestDemand(s, w, enemySide, -warScore(s, w) * (mySide === 'att' ? 1 : -1)) ?? { tipo: 'bianca' as const }; makePeace(s, w, t, enemySide); return null; }, 'Abbiamo accettato le condizioni del nemico.') }, 'Accetta le loro condizioni'));
+      h('button', { class: 'btn danger small', style: 'margin-top:6px', onclick: () => this.cmd({ k: 'acceptDemand', war: w.id, side: mySide }, 'Abbiamo accettato le condizioni del nemico.') }, 'Accetta le loro condizioni'));
     return box;
   }
 
@@ -805,7 +824,7 @@ export class App {
         style: `left:${x}px;top:${y}px;width:${CW}px;height:${CH}px`,
         title: eff.join('\n'),
         onmouseenter: () => focus(t.id), onmouseleave: () => focus(null),
-        onclick: () => { if (!avail) return; bumpMods(); if (ramo === 'civile') me.ricerca = t.id; else me.ricercaM = t.id; this.renderTree(); this.renderTop(); this.renderSide(); },
+        onclick: () => { if (!avail) return; this.cmd({ k: 'research', ramo, t: t.id }); this.renderTree(); this.renderTop(); this.renderSide(); },
       }, h('div', { class: 'tn' }, t.nome), h('div', { class: 'te' }, eff.slice(0, 2).join(' · ')),
         h('div', { class: 'tc' }, done ? 'Scoperta' : `${techCost(t)} sapere`),
         active ? h('div', { class: 'tp' }, h('i', { style: `width:${Math.min(100, (prog / techCost(t)) * 100)}%` })) : null);
@@ -819,7 +838,7 @@ export class App {
         h('button', { class: 'btn' + (ramo === 'civile' ? ' primary' : ''), onclick: () => this.openTree('civile') }, `Civile${curC ? ` · ${curC.nome}` : ' · nessuna ricerca'}`),
         h('button', { class: 'btn' + (ramo === 'militare' ? ' primary' : ''), onclick: () => this.openTree('militare') }, `Militare${curM ? ` · ${curM.nome}` : ' · nessuna ricerca'}`)),
       h('div', { class: 'quota' }, h('span', { class: 'note' }, `Civile ${100 - q}%`),
-        h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(q), oninput: (e: Event) => { me.quotaMil = Number((e.target as HTMLInputElement).value) / 100; (e.target as HTMLInputElement).previousElementSibling!.textContent = `Civile ${100 - Math.round(me.quotaMil * 100)}%`; (e.target as HTMLInputElement).nextElementSibling!.textContent = `Militare ${Math.round(me.quotaMil * 100)}%`; } }),
+        h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(q), oninput: (e: Event) => { const v = Number((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).previousElementSibling!.textContent = `Civile ${100 - v}%`; (e.target as HTMLInputElement).nextElementSibling!.textContent = `Militare ${v}%`; }, onchange: (e: Event) => this.cmd({ k: 'quota', v: Number((e.target as HTMLInputElement).value) / 100 }) }),
         h('span', { class: 'note' }, `Militare ${q}%`)),
       h('button', { class: 'iconbtn', html: ICON.chiudi, title: 'Chiudi', onclick: () => this.closeTree() }));
     const scroller = h('div', { class: 'tree-scroll' }, canvas);
@@ -847,18 +866,18 @@ export class App {
       if (id === n.governo) continue;
       const err = canReform(s, n.id, id);
       rsec.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 't' }, gd.nome), h('div', { class: 's' }, describeMods(gd.mods).join(', ') || gd.descr), err ? h('div', { class: 's', style: 'color:var(--warn)' }, err) : null),
-        h('button', { class: 'btn small', disabled: !!err, onclick: () => this.ask(`Riformare lo Stato in ${gd.nome.toLowerCase()}?`, `${gd.descr} La riforma costa ${reformCost(s, n.id)} talenti e 20 punti di stabilità, e non si potrà ripetere per 15 anni.`, 'Riforma', () => this.act(() => reformGovernment(s, n.id, id, (e) => askEvent(s, e)), `Ora siamo: ${gd.nome}.`)) }, 'Adotta')));
+        h('button', { class: 'btn small', disabled: !!err, onclick: () => this.ask(`Riformare lo Stato in ${gd.nome.toLowerCase()}?`, `${gd.descr} La riforma costa ${reformCost(s, n.id)} talenti e 20 punti di stabilità, e non si potrà ripetere per 15 anni.`, 'Riforma', () => this.cmd({ k: 'reform', gov: id }, `Ora siamo: ${gd.nome}.`)) }, 'Adotta')));
     }
     body.append(rsec);
     // leggi
     const lsec = h('div', { class: 'sec' }, h('h3', null, 'Leggi', h('span', { class: 'note' }, 'cambio: −5 stabilità, poi 5 anni di attesa')));
-    const tsel = h('select', { onchange: (e: Event) => { n.tasse = Number((e.target as HTMLSelectElement).value) as 0 | 1 | 2; this.refresh(); } },
+    const tsel = h('select', { onchange: (e: Event) => this.cmd({ k: 'taxes', v: Number((e.target as HTMLSelectElement).value) as 0 | 1 | 2 }) },
       ...['Tasse basse (−30% entrate, +stabilità)', 'Tasse normali', 'Tasse alte (+35% entrate, −stabilità)'].map((t, i) => h('option', { value: i, selected: n.tasse === i }, t)));
     lsec.append(h('div', { class: 'law' }, h('div', { class: 'k' }, 'Tassazione'), tsel));
     for (const [cat, L] of Object.entries(LEGGI)) {
       const err = canChangeLaw(s, n.id, cat);
       const cur = n.leggi[cat];
-      const sel = h('select', { disabled: !!err, onchange: (e: Event) => this.act(() => changeLaw(s, n.id, cat, (e.target as HTMLSelectElement).value), 'Legge cambiata.') },
+      const sel = h('select', { disabled: !!err, onchange: (e: Event) => this.cmd({ k: 'law', cat, v: (e.target as HTMLSelectElement).value }, 'Legge cambiata.') },
         ...Object.entries(L.opzioni).map(([k, o]) => h('option', { value: k, selected: cur === k }, `${o.nome}${describeMods(o.mods).length ? ' — ' + describeMods(o.mods).join(', ') : ''}`)));
       lsec.append(h('div', { class: 'law' }, h('div', { class: 'k' }, L.nome), sel, h('div', { class: 's' }, L.opzioni[cur]?.descr + (err ? ` · ${err}` : ''))));
     }
@@ -871,11 +890,11 @@ export class App {
       const v = c ? c[R.stat] : 0;
       csec.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 't' }, R.nome, c ? `: ${c.nome}` : ' — vacante'),
         h('div', { class: 's' }, c ? `${R.stat === 'amm' ? 'Amministrazione' : R.stat === 'mil' ? 'Militare' : 'Diplomazia'} ${v} · ${Math.floor(c.eta)} anni${c.tratti.length ? ' · ' + c.tratti.join(', ') : ''}` : R.descr)),
-        c ? h('button', { class: 'btn small', onclick: () => this.act(() => dismiss(s, n.id, r), `${c.nome} lascia il consiglio.`) }, 'Congeda') : null));
+        c ? h('button', { class: 'btn small', onclick: () => this.cmd({ k: 'dismiss', r }, `${c.nome} lascia il consiglio.`) }, 'Congeda') : null));
       if (!c) for (const [i, k] of cands[r].entries()) {
         const cost = 20 + (k.amm + k.dip + k.mil) * 5;
         csec.append(h('div', { class: 'row', style: 'padding-left:14px' }, h('div', { class: 'grow s' }, `${k.nome} — ${R.stat} ${k[R.stat]}${k.tratti.length ? ` (${k.tratti.join(', ')})` : ''}`),
-          h('button', { class: 'btn small', disabled: n.oro < cost, onclick: () => this.act(() => appoint(s, n.id, r, i), `${k.nome} entra nel consiglio.`) }, `Nomina (${cost} t)`)));
+          h('button', { class: 'btn small', disabled: n.oro < cost, onclick: () => this.cmd({ k: 'appoint', r, i }, `${k.nome} entra nel consiglio.`) }, `Nomina (${cost} t)`)));
       }
     }
     csec.append(h('div', { class: 'note' }, 'I consiglieri ambiziosi, se la stabilità crolla, possono ordire congiure e scatenare una guerra civile.'));
@@ -925,7 +944,7 @@ export class App {
     const body = h('div', { class: 'panel-body' });
     const su = n.scambiUltimo ?? { entrate: 0, uscite: 0 };
     body.append(h('div', { class: 'sec' },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: n.autoScambi !== false, onchange: (e: Event) => { n.autoScambi = (e.target as HTMLInputElement).checked; this.refresh(); } }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: n.autoScambi !== false, onchange: (e: Event) => this.cmd({ k: 'autoTrade', v: (e.target as HTMLInputElement).checked }) }),
         h('span', null, 'Scambi automatici', h('span', { class: 'note', style: 'display:block' }, 'L’amministrazione mette in vendita le eccedenze e compra ciò che manca.'))),
       h('div', { class: 'note', style: 'margin-top:6px' }, `Mese scorso: incassati ${num(su.entrate, 1)} t · spesi ${num(su.uscite, 1)} t`)));
     const list = h('div', { class: 'sec' }, h('h3', null, 'Listino mondiale', h('span', { class: 'note' }, 'talenti per unità')));
@@ -950,7 +969,7 @@ export class App {
     for (const o of mine) osec.append(h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { class: 't' }, `${o.tipo === 'vendita' ? 'Vendiamo' : 'Compriamo'} ${num(o.qta)} ${BENI[o.bene].nome.toLowerCase()}`),
         h('div', { class: 's' }, `a ${num(o.prezzo, 2)} t l’uno · ${o.qta < o.iniziale ? `già scambiati ${num(o.iniziale - o.qta)} · ` : ''}scade tra ${Math.max(0, 360 - (s.giorno - o.giorno))} giorni`)),
-      h('button', { class: 'btn small', onclick: () => this.act(() => { cancelOffer(s, o.id); return null; }, 'Offerta ritirata: merce e talenti tornano nei magazzini.') }, 'Ritira')));
+      h('button', { class: 'btn small', onclick: () => this.cmd({ k: 'cancelOffer', id: o.id }, 'Offerta ritirata: merce e talenti tornano nei magazzini.') }, 'Ritira')));
     if (auto.length) osec.append(h('div', { class: 'note', style: 'margin-top:6px' }, `Offerte automatiche dell’amministrazione: ${auto.map((o) => `${o.tipo === 'vendita' ? 'vende' : 'compra'} ${num(o.qta)} ${BENI[o.bene].nome.toLowerCase()}`).join(', ')}.`));
     body.append(osec);
     // ultimi scambi nel mondo
@@ -981,9 +1000,9 @@ export class App {
     const qb = quoteNow(s, n.id, b, 'compra', q), qs = quoteNow(s, n.id, b, 'vendi', Math.min(q, Math.floor(n.beni[b] ?? 0)));
     box.append(h('h4', null, 'Scambio immediato'),
       h('div', { class: 'mrow' }, stepper(q, (v) => { this.mktQ = Math.max(10, v); this.renderPanel(true); }, 10),
-        h('button', { class: 'btn small primary', disabled: qb.qta <= 0 || n.oro < qb.valore, onclick: () => this.act(() => { const r = buyNow(s, n.id, b, q); return r.got ? null : 'Nessuno vende a questo prezzo'; }, `Acquistati ${num(Math.min(q, qb.qta))} di ${BENI[b].nome.toLowerCase()}.`) },
+        h('button', { class: 'btn small primary', disabled: qb.qta <= 0 || n.oro < qb.valore, onclick: () => this.cmd({ k: 'buy', b, q }, `Acquistati ${num(Math.min(q, qb.qta))} di ${BENI[b].nome.toLowerCase()}.`) },
           qb.qta ? `Compra ${num(qb.qta)} · ${num(qb.valore, 1)} t` : 'Nessuno vende'),
-        h('button', { class: 'btn small', disabled: qs.qta <= 0, onclick: () => this.act(() => { const r = sellNow(s, n.id, b, q); return r.sold ? null : 'Nessuno compra'; }, `Venduti ${num(qs.qta)} di ${BENI[b].nome.toLowerCase()}.`) },
+        h('button', { class: 'btn small', disabled: qs.qta <= 0, onclick: () => this.cmd({ k: 'sell', b, q }, `Venduti ${num(qs.qta)} di ${BENI[b].nome.toLowerCase()}.`) },
           qs.qta ? `Vendi ${num(qs.qta)} · ${num(qs.valore, 1)} t` : 'Nessuno compra')));
     // nuova offerta
     const d = this.mktOffer;
@@ -997,7 +1016,7 @@ export class App {
         h('button', { onclick: (e: Event) => { e.stopPropagation(); d.prezzo = +(d.prezzo + step).toFixed(2); this.renderPanel(true); } }, '+')),
         h('span', { class: 'note' }, `mondiale ${num(m.prezzi[b], 2)}`)),
       h('div', { class: 'note' }, d.tipo === 'vendita' ? `La merce va in deposito finché qualcuno non la compra (scorte: ${num(n.beni[b] ?? 0)}). I mercanti stranieri comprano ogni mese parte della merce offerta a prezzi non oltre quello mondiale.` : `Mettiamo in deposito ${num(d.qta * d.prezzo, 1)} talenti; se compriamo a meno, la differenza torna in cassa.`),
-      h('div', { class: 'btns', style: 'margin-top:6px' }, h('button', { class: 'btn primary', onclick: () => this.act(() => postOffer(s, n.id, d.tipo, b, d.qta, d.prezzo), 'Offerta pubblicata sul mercato mondiale.') }, 'Pubblica l’offerta')));
+      h('div', { class: 'btns', style: 'margin-top:6px' }, h('button', { class: 'btn primary', onclick: () => this.cmd({ k: 'offer', tipo: d.tipo, b, q: d.qta, prezzo: d.prezzo }, 'Offerta pubblicata sul mercato mondiale.') }, 'Pubblica l’offerta')));
     const { ask, bid } = bestOffers(s, b);
     if (ask || bid) box.append(h('div', { class: 'note', style: 'margin-top:4px' }, `Migliore offerta di vendita: ${ask ? num(ask.prezzo, 2) : '—'} · migliore richiesta: ${bid ? num(bid.prezzo, 2) : '—'}`));
     return box;
@@ -1027,15 +1046,15 @@ export class App {
     body.append(h('div', { class: 'sec' }, h('h3', null, 'Eserciti', h('span', { class: 'note' }, fmtMen(land.reduce((t, a) => t + totalMen(a.units), 0)))), land.length ? land.map((a) => this.armyRow(a)) : h('div', { class: 'note' }, 'Nessun esercito. Recluta truppe da una provincia.')));
     body.append(h('div', { class: 'sec' }, h('h3', null, 'Flotte'), sea.length ? sea.map((a) => this.armyRow(a)) : h('div', { class: 'note' }, 'Nessuna flotta. Costruiscile in una provincia con porto.')));
     const me = this.me;
-    const gsec = h('div', { class: 'sec' }, h('h3', null, 'Generali', h('button', { class: 'btn small', disabled: me.oro < 50, onclick: () => this.act(() => { me.oro -= 50; me.generali.push(makeGenerale(s, me.cultura)); return null; }, 'Nuovo generale nominato.') }, 'Nomina (50 t)')));
+    const gsec = h('div', { class: 'sec' }, h('h3', null, 'Generali', h('button', { class: 'btn small', disabled: me.oro < 50, onclick: () => this.cmd({ k: 'newGen' }, 'Nuovo generale nominato.') }, 'Nomina (50 t)')));
     for (const g of me.generali) {
       const army = mine.find((a) => a.generale?.id === g.id);
       gsec.append(h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('div', { class: 't' }, g.nome, g.sovrano ? ' ★' : ''), h('div', { class: 's' }, `Abilità ${'★'.repeat(g.abilita)}${'☆'.repeat(6 - g.abilita)}${g.tratto ? ' · ' + g.tratto : ''} · ${Math.floor(g.eta)} anni · ${army ? `comanda ${army.nome}` : 'senza comando'}`)),
-        !g.sovrano && g.abilita < 6 ? h('button', { class: 'btn small', disabled: me.oro < 60 + g.abilita * 30, title: 'Addestramento: +1 abilità', onclick: () => this.act(() => { if (s.giorno - ((g as { addestrato?: number }).addestrato ?? -9999) < 720) return 'Un generale si addestra al massimo ogni due anni'; me.oro -= 60 + g.abilita * 30; g.abilita++; (g as { addestrato?: number }).addestrato = s.giorno; return null; }, `${g.nome} migliora le sue capacità.`) }, `Addestra (${60 + g.abilita * 30} t)`) : null,
-        !g.sovrano ? h('button', { class: 'btn small danger', onclick: () => this.act(() => { me.generali = me.generali.filter((x) => x !== g); if (army) army.generale = null; return null; }, `${g.nome} è congedato.`) }, 'Congeda') : null));
+        !g.sovrano && g.abilita < 6 ? h('button', { class: 'btn small', disabled: me.oro < 60 + g.abilita * 30, title: 'Addestramento: +1 abilità', onclick: () => this.cmd({ k: 'trainGen', gen: g.id }, `${g.nome} migliora le sue capacità.`) }, `Addestra (${60 + g.abilita * 30} t)`) : null,
+        !g.sovrano ? h('button', { class: 'btn small danger', onclick: () => this.cmd({ k: 'fireGen', gen: g.id }, `${g.nome} è congedato.`) }, 'Congeda') : null));
     }
-    const leadSel = h('select', { onchange: (e: Event) => { const v = Number((e.target as HTMLSelectElement).value); if (v) this.act(() => rulerLeads(s, me.id, v), `${me.sovrano.nome} assume il comando.`); } },
+    const leadSel = h('select', { onchange: (e: Event) => { const v = Number((e.target as HTMLSelectElement).value); if (v) this.cmd({ k: 'lead', army: v }, `${me.sovrano.nome} assume il comando.`); } },
       h('option', { value: '0' }, `${me.sovrano.nome} (mil ${me.sovrano.mil}) guida un esercito…`), ...land.map((a) => h('option', { value: a.id }, a.nome)));
     gsec.append(h('div', { style: 'margin-top:8px' }, leadSel), h('div', { class: 'note', style: 'margin-top:4px' }, 'Il sovrano al comando ispira le truppe, ma se cade in battaglia si apre la successione.'));
     body.append(gsec);
@@ -1076,8 +1095,7 @@ export class App {
     const a = s.armate.find((x) => x.id === armyId);
     if (!a || !node || a.owner !== s.giocatore) return;
     if (a.kind === 'mare' && !isSea(node)) { this.flash('Le flotte navigano solo per mare: scegli una zona di mare.', false); return; }
-    if (!orderMove(s, a, node)) this.flash(`Non c’è un percorso valido verso ${nodeName(s, node)} (servono guerra, alleanza o territorio proprio).`, false);
-    else this.renderPanel(true);
+    this.cmd({ k: 'move', army: a.id, to: node });
   }
 
   // ——— notifiche ed eventi ———
@@ -1096,7 +1114,7 @@ export class App {
       for (const l of fresh.reverse()) {
         const ours = l.nazioni?.includes(s.giocatore);
         if (ours) news = true;
-        if (ours && /dichiara guerra/.test(l.testo) && !l.testo.startsWith(this.me.nome)) this.game.setSpeed(0);
+        if (ours && /dichiara guerra/.test(l.testo) && !l.testo.startsWith(this.me.nome) && !this.game.net) this.game.setSpeed(0);
       }
       if (news && this.panel?.k !== 'log') this.renderSide();
       if (this.panel?.k === 'log') this.logSeen = last;
@@ -1104,18 +1122,46 @@ export class App {
     // eventi per il giocatore
     const ev = s.eventi.find((e) => e.per === s.giocatore);
     if (ev && !this.modalEl) {
-      this.game.setSpeed(0);
+      if (!this.game.net) this.game.setSpeed(0);
       this.modalEl = h('div', { class: 'modal-wrap' }, h('div', { class: 'modal glass' }, h('h2', null, ev.titolo), ...ev.testo.split('\n\n').map((t) => h('p', null, t)),
-        h('div', { class: 'choices' }, ev.scelte.map((c, i) => h('button', { class: 'btn' + (i === 0 ? ' primary' : ''), onclick: () => { resolveEvent(s, ev.id, i); this.modalEl?.remove(); this.modalEl = null; this.refresh(); } }, c.testo)))));
+        h('div', { class: 'choices' }, ev.scelte.map((c, i) => h('button', { class: 'btn' + (i === 0 ? ' primary' : ''), onclick: () => { this.modalEl?.remove(); this.modalEl = null; this.cmd({ k: 'resolve', ev: ev.id, i }); } }, c.testo)))));
       this.ui.append(this.modalEl);
     }
-    s.eventi = s.eventi.filter((e) => e.per === s.giocatore || false);
     this.renderTop();
     this.renderPanel();
     // scala
     const km = this.view.scaleKm() * 120;
     const nice = [10, 20, 50, 100, 200, 500, 1000].find((v) => v >= km * 0.6) ?? 1000;
     this.scaleEl.replaceChildren(h('span', null, `${nice} km`), h('i', { style: `width:${(nice / km) * 120}px` }));
+  }
+  // ——— chat della partita online ———
+  private chatLog: { from: string; text: string }[] = [];
+  private chatEl: HTMLElement | null = null;
+  private chatUnread = 0;
+  chatMsg(from: string, text: string) {
+    this.chatLog.push({ from, text });
+    if (this.chatLog.length > 50) this.chatLog.shift();
+    if (this.chatEl) this.renderChat(); else { this.chatUnread++; this.toast(`${from}: ${text}`, 'diplomazia'); this.renderTop(); }
+  }
+  toggleChat() {
+    if (this.chatEl) { this.chatEl.remove(); this.chatEl = null; return; }
+    this.chatUnread = 0; this.renderTop(); this.renderChat();
+  }
+  private renderChat() {
+    const net = this.game.net;
+    if (!net) return;
+    const input = h('input', { class: 'inp', placeholder: 'Scrivi un messaggio…', maxlength: '300' }) as HTMLInputElement;
+    const sendMsg = () => { const t = input.value.trim(); if (!t) return; net.chat(t); input.value = ''; };
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') sendMsg(); });
+    const list = h('div', { class: 'chat-list' }, this.chatLog.length ? this.chatLog.map((m) => h('div', null, h('b', null, m.from + ': '), m.text)) : h('div', { class: 'note' }, 'Nessun messaggio.'));
+    const el = h('div', { class: 'chat glass' },
+      h('div', { class: 'chat-head' }, h('b', null, `Partita ${net.code}`), h('button', { class: 'iconbtn', html: ICON.chiudi, onclick: () => this.toggleChat() })),
+      h('div', { class: 'chat-players' }, net.players.map((p) => h('div', { class: p.online ? '' : 'off' }, h('span', { class: 'cdot', style: `background:${p.nation ? this.s.nazioni[p.nation]?.colore : '#666'}` }), `${p.name} · ${p.nation ? this.s.nazioni[p.nation]?.nome ?? '' : 'spettatore'}${p.online ? '' : ' (non connesso)'}`))),
+      list, h('div', { class: 'row-in' }, input, h('button', { class: 'btn primary small', onclick: sendMsg }, 'Invia')));
+    this.chatEl?.replaceWith(el);
+    if (!this.chatEl) this.ui.append(el);
+    this.chatEl = el;
+    list.scrollTop = 1e6;
   }
   private hasNews() {
     const s = this.s;
@@ -1161,4 +1207,5 @@ function kv(k: string, v: string, bad = false) {
   return h('div', { class: 'kv' }, h('span', { class: 'k' }, k), h('span', { class: 'v', style: bad ? 'color:var(--bad)' : '' }, v));
 }
 
+const ONLINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 4.5a3 3 0 0 1 0 6"/><path d="M18 13.6c1.9.7 3 2.6 3 5.4"/></svg>';
 const LAYERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" opacity=".6"/></svg>';

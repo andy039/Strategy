@@ -9,7 +9,7 @@ import type { GameEvent, GameState, Persona } from './types';
 import { bumpMods } from './mods';
 import { log } from './log';
 import { inAmerica, MP } from './map';
-import { FREE } from './state';
+import { FREE, isHuman } from './state';
 import { GIORNO_SCOPERTA } from '../data/world1490';
 import { dailyMarket, monthlyMarket } from './market';
 
@@ -42,7 +42,7 @@ export function tick(s: GameState) {
   dailyMorale(s);
   cleanupArmies(s);
   for (const n of Object.values(s.nazioni)) {
-    if (!n.viva || n.id === s.giocatore || n.libera) continue;
+    if (!n.viva || isHuman(s, n.id) || n.libera) continue;
     if ((hash(n.id) + s.giorno) % 5 === 0) aiArmies(s, n.id);
   }
   // le decisioni mensili dell'IA sono distribuite sui 30 giorni (niente picchi di calcolo)
@@ -50,7 +50,7 @@ export function tick(s: GameState) {
     if (!n.viva || n.ribelle || n.libera) continue;
     const h = (hash(n.id) + s.giorno) % 30;
     if (h === 0) monthlyNation(s, n);
-    if (h === 0 && n.id !== s.giocatore) { aiEconomy(s, n.id); aiDiplomacy(s, n.id, (e) => ask(s, e)); }
+    if (h === 0 && !isHuman(s, n.id)) { aiEconomy(s, n.id); aiDiplomacy(s, n.id, (e) => ask(s, e)); }
   }
   checkPretenders(s);
   if (s.scoperte && !s.scoperte.america && s.giorno >= GIORNO_SCOPERTA) discoverAmerica(s);
@@ -58,6 +58,8 @@ export function tick(s: GameState) {
   // sovrano caduto in battaglia
   for (const n of Object.values(s.nazioni)) if (n.viva && n.sovrano.eta >= 200 && !n.libera) { n.sovrano.eta = 60; rulerDies(s, n, (e) => ask(s, e)); }
   if (s.giorno % 30 === 0) monthly(s);
+  // gli eventi interessano solo le nazioni guidate da persone
+  if (s.eventi.length) s.eventi = s.eventi.filter((e) => isHuman(s, e.per));
 }
 
 // 12 ottobre 1492: le navi genovesi di Cristoforo Colombo raggiungono il Nuovo Mondo
@@ -75,7 +77,7 @@ export function discoverAmerica(s: GameState) {
     const first = cands.sort((a, b) => MP[b.id].clon - MP[a.id].clon)[0];
     if (first) first.colonia = { owner: chi.id, giorni: 120 };
   }
-  ask(s, { tipo: 'info', per: s.giocatore, titolo: 'La scoperta del Nuovo Mondo', testo: `${testo}\n\nLe nazioni con la navigazione oceanica possono ora fondare colonie oltremare sulle coste delle Americhe: scegli una provincia costiera libera e fonda una colonia.`, scelte: [{ testo: 'Verso il Nuovo Mondo', azione: 'ok' }] });
+  for (const per of s.umani ?? [s.giocatore]) ask(s, { tipo: 'info', per, titolo: 'La scoperta del Nuovo Mondo', testo: `${testo}\n\nLe nazioni con la navigazione oceanica possono ora fondare colonie oltremare sulle coste delle Americhe: scegli una provincia costiera libera e fonda una colonia.`, scelte: [{ testo: 'Verso il Nuovo Mondo', azione: 'ok' }] });
 }
 
 function monthly(s: GameState) {

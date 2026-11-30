@@ -5,6 +5,7 @@ import { BENI, BENI_LIST, type Bene } from './content';
 import { log } from './log';
 import type { GameState, Mercato, Nation, Offerta } from './types';
 import { clamp, rand } from './util';
+import { isHuman } from './state';
 
 const MAX_STORICO = 36;
 export const DURATA_OFFERTA = 360; // giorni
@@ -61,8 +62,8 @@ export function matchGood(s: GameState, b: Bene) {
       // il compratore aveva depositato al suo prezzo: gli si restituisce la differenza
       buyer.oro += q * (bu.prezzo - p);
       settle(s, b, q, p, seller, buyer);
-      for (const o of [se, bu]) if (o.qta <= 1e-6 && o.nazione === s.giocatore && !o.auto)
-        log(s, `Mercato: ${o.tipo === 'vendita' ? 'venduti' : 'comprati'} ${Math.round(o.iniziale)} di ${nomeBene(b)}.`, 'economia', undefined, [s.giocatore]);
+      for (const o of [se, bu]) if (o.qta <= 1e-6 && isHuman(s, o.nazione) && !o.auto)
+        log(s, `Mercato: ${o.tipo === 'vendita' ? 'venduti' : 'comprati'} ${Math.round(o.iniziale)} di ${nomeBene(b)}.`, 'economia', undefined, [o.nazione]);
     }
   }
   m.offerte = m.offerte.filter((o) => o.qta > 1e-6);
@@ -164,7 +165,7 @@ export function autoTrade(s: GameState, n: Nation, b: Bene, stock: number, reser
     // eccedenza: messa in vendita sul mercato mondiale
     const q = Math.floor((stock - reserve * 1.5) * 0.6);
     if (q > 0) {
-      const pr = +(p * (n.id === s.giocatore ? 0.97 : 0.9 + rand(s) * 0.14)).toFixed(3);
+      const pr = +(p * (isHuman(s, n.id) ? 0.97 : 0.9 + rand(s) * 0.14)).toFixed(3);
       stock -= q;
       m.offerte.push({ id: s.nextId++, nazione: n.id, tipo: 'vendita', bene: b, qta: q, iniziale: q, prezzo: pr, giorno: s.giorno, auto: true });
     }
@@ -178,7 +179,7 @@ export function autoTrade(s: GameState, n: Nation, b: Bene, stock: number, reser
       const q = Math.min(-stock, (n.oro * 0.3) / ext);
       if (q > 0) { n.oro -= q * ext; tally(n, 'uscite', q * ext); stock += q; }
     }
-  } else if (stock < reserve && n.id !== s.giocatore && n.oro > 60) {
+  } else if (stock < reserve && !isHuman(s, n.id) && n.oro > 60) {
     // scorte basse: richiesta di acquisto sul mercato
     const q = Math.floor(Math.min((reserve - stock) * 0.5, (n.oro * 0.08) / (p * 1.05)));
     if (q > 0) {
@@ -194,7 +195,7 @@ export function autoTrade(s: GameState, n: Nation, b: Bene, stock: number, reser
 export function monthlyMarket(s: GameState) {
   const m = market(s);
   for (const o of m.offerte) if (!o.auto && s.giorno - o.giorno > DURATA_OFFERTA) {
-    if (o.nazione === s.giocatore) log(s, `Mercato: l’offerta di ${o.tipo} di ${nomeBene(o.bene)} è scaduta.`, 'economia', undefined, [s.giocatore]);
+    if (isHuman(s, o.nazione)) log(s, `Mercato: l’offerta di ${o.tipo} di ${nomeBene(o.bene)} è scaduta.`, 'economia', undefined, [o.nazione]);
     refund(s, o);
   }
   m.offerte = m.offerte.filter((o) => o.qta > 1e-6 && s.nazioni[o.nazione]?.viva);
@@ -213,7 +214,7 @@ export function monthlyMarket(s: GameState) {
       o.qta -= q;
       seller.oro += q * o.prezzo; tally(seller, 'entrate', q * o.prezzo);
       m.volume[b] += q;
-      if (o.qta <= 1e-6 && o.nazione === s.giocatore && !o.auto) log(s, `Mercato: venduti ${Math.round(o.iniziale)} di ${nomeBene(b)} ai mercanti stranieri.`, 'economia', undefined, [s.giocatore]);
+      if (o.qta <= 1e-6 && isHuman(s, o.nazione) && !o.auto) log(s, `Mercato: venduti ${Math.round(o.iniziale)} di ${nomeBene(b)} ai mercanti stranieri.`, 'economia', undefined, [o.nazione]);
     }
     // la domanda insoddisfatta fa salire i prezzi, l'offerta invenduta li fa scendere; ritorno verso il prezzo di base
     let pr = m.prezzi[b] * (1 + 0.04 * clamp((D - S) / (D + S + 50), -1, 1));
